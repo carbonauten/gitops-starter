@@ -113,6 +113,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   const content: NavItem[] = [
     { to: "/articles", label: t("nav.articles"), icon: "✎" },
     { to: "/files", label: t("nav.files"), icon: "▣" },
+    { to: "/libreoffice", label: t("nav.libreoffice"), icon: "▦" },
     { to: "/mail", label: t("nav.mail"), icon: "✉" },
     { to: "/signal", label: t("nav.signal"), icon: "◐" },
     { to: "/mailbox-org", label: t("nav.mailboxOrg"), icon: "@" },

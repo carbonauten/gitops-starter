@@ -163,6 +163,15 @@ Nach dem Setzen einmal als IT-Master auf **Suche → Suchindex aktualisieren** k
 
 Ohne E-Mail-Konfiguration wird die Einladung trotzdem erstellt; der Link erscheint in der Admin-Oberfläche zum manuellen Teilen. Prüfen: `/api/health` → `"email_delivery_configured": true`
 
+**LibreOffice in elphen** (Online-Bearbeitung + Desktop-Downloads):
+
+| Variable | Wert | Beschreibung |
+|----------|------|--------------|
+| `COLLABORA_URL` | z. B. `https://collabora-….up.railway.app` | Collabora CODE öffentlich — live LibreOffice im Browser (siehe [services/collabora-code/README.md](../collabora-code/README.md)) |
+| `LIBREOFFICE_DOWNLOAD_VERSION` | z. B. `26.8.3` | Version der Desktop-Installer-Links auf der LibreOffice-Seite |
+
+Ohne `COLLABORA_URL` bleibt die **LibreOffice**-Seite nutzbar für Desktop-Downloads und das Anlegen leerer ODT/ODS/ODP-Dateien; Online-Bearbeitung in Dateien fällt auf die schreibgeschützte Office-Online-Vorschau zurück.
+
 **Eigener Mail-Server (Mailcow)**, für das Anlegen echter E-Mail-Postfächer/Adressen unter Administration → Mail-Server (siehe [infra/mailcow/README.md](../../infra/mailcow/README.md) zum Aufsetzen):
 
 | Variable | Wert | Beschreibung |

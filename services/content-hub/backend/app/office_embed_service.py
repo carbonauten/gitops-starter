@@ -223,6 +223,7 @@ def create_platform_office_session(
                 "can_edit": True,
                 "mock": False,
                 "expires_at": None,
+                "engine": "collabora",
             }
 
     token = mint_preview_token(file_id, user_id=user_id, settings=settings)
@@ -238,6 +239,7 @@ def create_platform_office_session(
         "mock": False,
         "expires_at": datetime.fromtimestamp(expires, tz=timezone.utc).isoformat(),
         "preview_url": preview_url,
+        "engine": "office_online",
     }
 
 

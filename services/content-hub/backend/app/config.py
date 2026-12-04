@@ -67,8 +67,10 @@ class Settings(BaseSettings):
 
     # Self-hosted Collabora Online (see services/collabora-code) - gives
     # platform-stored Office documents real live editing via the WOPI
-    # protocol, instead of Microsoft's read-only viewer.
+    # protocol (LibreOffice in the browser), instead of Microsoft's read-only viewer.
     collabora_url: str = ""
+    # Pinned LibreOffice desktop installer version (Document Foundation stable).
+    libreoffice_download_version: str = "26.8.3"
 
     # Self-hosted Documenso e-signature (see services/documenso) - lets
     # files in the platform file manager be signed in-app; the signed PDF

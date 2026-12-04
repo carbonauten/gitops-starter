@@ -4343,3 +4343,107 @@ a {
     transition: none !important;
   }
 }
+
+/* —— LibreOffice hub —— */
+.libreoffice-page .page-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.libreoffice-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.libreoffice-status-card {
+  padding: 1.15rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.libreoffice-status-card.is-ready {
+  border-color: rgba(27, 77, 62, 0.35);
+  background: linear-gradient(180deg, rgba(27, 77, 62, 0.06), var(--surface) 55%);
+}
+
+.libreoffice-status-card h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.libreoffice-steps {
+  margin: 0.35rem 0 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.libreoffice-create-form {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.35rem;
+}
+
+.libreoffice-create-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.libreoffice-downloads {
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.libreoffice-downloads-head h2 {
+  margin: 0.15rem 0 0.35rem;
+}
+
+.libreoffice-download-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.libreoffice-download-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  text-decoration: none;
+  color: inherit;
+  background: var(--surface-muted, rgba(0, 0, 0, 0.02));
+}
+
+.libreoffice-download-card:hover {
+  border-color: rgba(27, 77, 62, 0.4);
+  background: rgba(27, 77, 62, 0.06);
+}
+
+.libreoffice-filename {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.libreoffice-download-cta {
+  margin-top: 0.35rem;
+  font-weight: 700;
+  color: var(--primary-dark, #1b4d3e);
+  font-size: 0.9rem;
+}

@@ -10,6 +10,7 @@ import { CertificateEditorPage } from "./pages/CertificateEditorPage";
 import { CertificatesPage } from "./pages/CertificatesPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { FilesPage } from "./pages/FilesPage";
+import { LibreOfficePage } from "./pages/LibreOfficePage";
 import { LoginPage } from "./pages/LoginPage";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage";
 import { PublishPage } from "./pages/PublishPage";
@@ -164,6 +165,14 @@ export default function App() {
         element={
           <ProtectedRoute>
             <FilesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/libreoffice"
+        element={
+          <ProtectedRoute>
+            <LibreOfficePage />
           </ProtectedRoute>
         }
       />
