@@ -118,10 +118,20 @@ Die zentrale Suche funktioniert auch ohne KI (Textsuche + Zusammenfassung). Für
 | `OPENAI_API_KEY` | sk-… |
 | `OPENAI_MODEL` | `gpt-4o-mini` (optional) |
 
+**Optional (xAI Grok für Ask-elphen-Modellwahl):**
+
+| Variable | Wert |
+|----------|------|
+| `XAI_API_KEY` | xai-… |
+| `XAI_MODEL` | `grok-3-mini` (optional) |
+| `ASK_DEFAULT_MODEL` | `gpt` oder `grok` (Default `gpt`) |
+
+Sind GPT und Grok konfiguriert, erscheint unter Ask elphen ein kleines **Modell**-Dropdown (nicht als eigener Tab).
+
 `/api/health` → `"ai_search_configured": true` wenn gesetzt.
 
 Danach verfügbar:
-- **Ask Carbonauten** in der Suche
+- **Ask elphen** in der Suche (optional GPT / Grok)
 - **Übersetzen** DE / EN / 中文 im Artikel-Editor
 - **Zusammenfassen** im Artikel-Editor
 

@@ -101,6 +101,7 @@ class SearchAskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
     language: str = "de"
     type: Optional[Literal["article", "file", "certificate"]] = None
+    model: Optional[Literal["gpt", "grok"]] = None
 
 
 class CertificateCreate(BaseModel):

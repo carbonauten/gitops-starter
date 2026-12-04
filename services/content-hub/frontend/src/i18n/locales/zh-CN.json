@@ -479,7 +479,12 @@
     "aiBadge": "AI 答案",
     "keywordBadge": "文本搜索",
     "expandedQuery": "搜索词",
-    "aiUnavailable": "配置 Azure OpenAI 或 OpenAI 后可使用完整 Ask elphen。在此之前将显示匹配内容的摘要。",
+    "aiUnavailable": "配置 Azure OpenAI、OpenAI 或 xAI（Grok）后可使用完整 Ask elphen。在此之前将显示匹配内容的摘要。",
+    "modelLabel": "模型",
+    "models": {
+      "gpt": "GPT",
+      "grok": "Grok"
+    },
     "types": {
       "all": "全部",
       "article": "文章",

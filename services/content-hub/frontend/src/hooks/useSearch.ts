@@ -5,6 +5,7 @@ import {
   askSearch,
   fetchSearchSuggestions,
   searchContent,
+  type AskModel,
   type SearchAskResponse,
   type SearchResponse,
   type SearchResultType,
@@ -14,6 +15,8 @@ export function useSearchSuggestions() {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [aiAvailable, setAiAvailable] = useState(false);
   const [embeddingsAvailable, setEmbeddingsAvailable] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AskModel[]>([]);
+  const [defaultModel, setDefaultModel] = useState<AskModel | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -22,13 +25,15 @@ export function useSearchSuggestions() {
         setSuggestions(payload.suggestions);
         setAiAvailable(payload.ai_available);
         setEmbeddingsAvailable(Boolean(payload.embeddings_available));
+        setAvailableModels(payload.available_models ?? []);
+        setDefaultModel(payload.default_model ?? null);
       } catch {
         setSuggestions([]);
       }
     })();
   }, []);
 
-  return { suggestions, aiAvailable, embeddingsAvailable };
+  return { suggestions, aiAvailable, embeddingsAvailable, availableModels, defaultModel };
 }
 
 export function useDebouncedSearch(delayMs = 300) {
@@ -67,8 +72,8 @@ export function useDebouncedSearch(delayMs = 300) {
   }, [query, type, delayMs]);
 
   const ask = useCallback(
-    async (question: string): Promise<SearchAskResponse> => {
-      return askSearch(question, i18n.language, type || undefined);
+    async (question: string, model?: AskModel): Promise<SearchAskResponse> => {
+      return askSearch(question, i18n.language, type || undefined, model);
     },
     [i18n.language, type],
   );

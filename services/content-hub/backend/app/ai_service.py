@@ -80,15 +80,56 @@ def extract_json_array(raw: str) -> list[Any] | None:
     return None
 
 
+AskModel = str  # "gpt" | "grok"
+
+
+def gpt_configured(settings: Settings | None = None) -> bool:
+    settings = settings or get_settings()
+    return bool(settings.gpt_configured)
+
+
+def grok_configured(settings: Settings | None = None) -> bool:
+    settings = settings or get_settings()
+    return bool(settings.grok_configured)
+
+
 def ai_configured(settings: Settings | None = None) -> bool:
     settings = settings or get_settings()
-    if settings.azure_openai_endpoint.strip() and settings.azure_openai_api_key.strip():
-        return bool(settings.azure_openai_deployment.strip())
-    return bool(settings.openai_api_key.strip())
+    return gpt_configured(settings) or grok_configured(settings)
 
 
-def _chat_completion(messages: list[dict[str, str]], *, max_tokens: int = 700) -> str | None:
-    result = chat_completion_raw(messages, max_tokens=max_tokens)
+def available_ask_models(settings: Settings | None = None) -> list[str]:
+    settings = settings or get_settings()
+    models: list[str] = []
+    if gpt_configured(settings):
+        models.append("gpt")
+    if grok_configured(settings):
+        models.append("grok")
+    return models
+
+
+def resolve_ask_model(requested: str | None = None, settings: Settings | None = None) -> str | None:
+    """Pick a usable Ask model: requested if available, else configured default, else first available."""
+    settings = settings or get_settings()
+    available = available_ask_models(settings)
+    if not available:
+        return None
+    choice = (requested or "").strip().lower()
+    if choice in available:
+        return choice
+    default = (settings.ask_default_model or "gpt").strip().lower()
+    if default in available:
+        return default
+    return available[0]
+
+
+def _chat_completion(
+    messages: list[dict[str, str]],
+    *,
+    max_tokens: int = 700,
+    model: str | None = None,
+) -> str | None:
+    result = chat_completion_raw(messages, max_tokens=max_tokens, model=model)
     if not result:
         return None
     content = result.get("content")
@@ -102,21 +143,35 @@ def chat_completion_raw(
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | dict[str, Any] | None = None,
     temperature: float = 0.2,
+    model: str | None = None,
 ) -> dict[str, Any] | None:
     """Call chat completions; optionally with tools. Returns assistant message fields."""
     settings = get_settings()
-    if not ai_configured(settings):
+    provider = resolve_ask_model(model, settings)
+    if not provider:
         return None
 
     try:
-        if settings.azure_openai_endpoint.strip() and settings.azure_openai_api_key.strip():
+        if provider == "grok":
+            url = "https://api.x.ai/v1/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {settings.xai_api_key.strip()}",
+                "Content-Type": "application/json",
+            }
+            body: dict[str, Any] = {
+                "model": settings.xai_model.strip() or "grok-3-mini",
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+        elif settings.azure_openai_endpoint.strip() and settings.azure_openai_api_key.strip():
             url = (
                 f"{settings.azure_openai_endpoint.rstrip('/')}"
                 f"/openai/deployments/{settings.azure_openai_deployment}"
                 f"/chat/completions?api-version=2024-06-01"
             )
             headers = {"api-key": settings.azure_openai_api_key.strip(), "Content-Type": "application/json"}
-            body: dict[str, Any] = {
+            body = {
                 "messages": messages,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
@@ -164,13 +219,14 @@ def chat_completion_raw(
             "content": message.get("content"),
             "tool_calls": normalized_calls,
             "raw_message": message,
+            "provider": provider,
         }
     except Exception:  # noqa: BLE001
-        logger.exception("AI chat completion failed")
+        logger.exception("AI chat completion failed (provider=%s)", provider)
         return None
 
 
-def expand_search_query(question: str, language: str = "de") -> str:
+def expand_search_query(question: str, language: str = "de", *, model: str | None = None) -> str:
     prompt = (
         "Extract the best short keyword search query (max 6 words) from the user question. "
         f"Reply with the query only, in language {language}.\n\n"
@@ -182,6 +238,7 @@ def expand_search_query(question: str, language: str = "de") -> str:
             {"role": "user", "content": prompt},
         ],
         max_tokens=40,
+        model=model,
     )
     if not expanded:
         return question.strip()
@@ -202,6 +259,7 @@ def generate_search_answer(
     *,
     language: str = "de",
     enriched_context: list[str] | None = None,
+    model: str | None = None,
 ) -> str | None:
     if not results and not enriched_context:
         return None
@@ -229,6 +287,7 @@ def generate_search_answer(
             {"role": "user", "content": user},
         ],
         max_tokens=500,
+        model=model,
     )
 
 

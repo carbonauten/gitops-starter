@@ -2,7 +2,14 @@ import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import { reindexSearch, type ReindexCounts, type SearchAskResponse, type SearchResult, type SearchResultType } from "../api/client";
+import {
+  reindexSearch,
+  type AskModel,
+  type ReindexCounts,
+  type SearchAskResponse,
+  type SearchResult,
+  type SearchResultType,
+} from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { GlobalSearch } from "../components/GlobalSearch";
 import { LoadingState } from "../components/LoadingState";
@@ -11,6 +18,16 @@ import { navigateToSearchResult, useDebouncedSearch, useSearchSuggestions } from
 import { usePermissions } from "../hooks/usePermissions";
 
 const FILTERS: Array<SearchResultType | ""> = ["", "article", "file", "certificate"];
+const ASK_MODEL_STORAGE_KEY = "elphen.ask.model";
+
+function readStoredAskModel(): AskModel | null {
+  try {
+    const value = window.localStorage.getItem(ASK_MODEL_STORAGE_KEY);
+    return value === "gpt" || value === "grok" ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export function SearchPage() {
   const { t } = useTranslation();
@@ -20,10 +37,11 @@ export function SearchPage() {
   const initialMode = searchParams.get("mode") === "ask" ? "ask" : "search";
 
   const { query, setQuery, type, setType, data, loading, error, ask } = useDebouncedSearch();
-  const { suggestions, aiAvailable, embeddingsAvailable } = useSearchSuggestions();
+  const { suggestions, aiAvailable, embeddingsAvailable, availableModels, defaultModel } = useSearchSuggestions();
   const { isItMaster } = usePermissions();
   const [mode, setMode] = useState<"search" | "ask">(initialMode);
   const [askInput, setAskInput] = useState(initialQuery);
+  const [askModel, setAskModel] = useState<AskModel>(() => readStoredAskModel() || "gpt");
   const [askLoading, setAskLoading] = useState(false);
   const [askError, setAskError] = useState("");
   const [askResponse, setAskResponse] = useState<SearchAskResponse | null>(null);
@@ -38,6 +56,22 @@ export function SearchPage() {
   }, [initialQuery, initialMode, setQuery]);
 
   useEffect(() => {
+    if (!availableModels.length) return;
+    const preferred = readStoredAskModel();
+    if (preferred && availableModels.includes(preferred)) {
+      setAskModel(preferred);
+      return;
+    }
+    if (defaultModel && availableModels.includes(defaultModel)) {
+      setAskModel(defaultModel);
+      return;
+    }
+    if (!availableModels.includes(askModel)) {
+      setAskModel(availableModels[0]);
+    }
+  }, [availableModels, defaultModel]);
+
+  useEffect(() => {
     const params = new URLSearchParams();
     const activeQuery = mode === "ask" ? askInput.trim() : query.trim();
     if (activeQuery) params.set("q", activeQuery);
@@ -49,20 +83,33 @@ export function SearchPage() {
     navigateToSearchResult(result, navigate);
   }
 
-  async function handleAskSubmit(event: FormEvent) {
-    event.preventDefault();
-    const question = askInput.trim();
-    if (question.length < 2) return;
+  function handleAskModelChange(next: AskModel) {
+    setAskModel(next);
+    try {
+      window.localStorage.setItem(ASK_MODEL_STORAGE_KEY, next);
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }
+
+  async function runAsk(question: string) {
     setAskLoading(true);
     setAskError("");
     try {
-      setAskResponse(await ask(question));
+      setAskResponse(await ask(question, askModel));
     } catch (err) {
       setAskError(err instanceof Error ? err.message : t("common.error"));
       setAskResponse(null);
     } finally {
       setAskLoading(false);
     }
+  }
+
+  async function handleAskSubmit(event: FormEvent) {
+    event.preventDefault();
+    const question = askInput.trim();
+    if (question.length < 2) return;
+    await runAsk(question);
   }
 
   async function handleReindex() {
@@ -122,6 +169,22 @@ export function SearchPage() {
               <button type="submit" className="primary-button" disabled={askLoading || askInput.trim().length < 2}>
                 {askLoading ? t("common.loading") : t("search.askSubmit")}
               </button>
+              {availableModels.length > 1 ? (
+                <label className="search-ask-model">
+                  <span className="muted">{t("search.modelLabel")}</span>
+                  <select
+                    value={askModel}
+                    onChange={(event) => handleAskModelChange(event.target.value as AskModel)}
+                    aria-label={t("search.modelLabel")}
+                  >
+                    {availableModels.map((item) => (
+                      <option key={item} value={item}>
+                        {t(`search.models.${item}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               {!aiAvailable ? <p className="muted">{t("search.aiUnavailable")}</p> : null}
             </div>
           </form>
@@ -141,14 +204,7 @@ export function SearchPage() {
                   setQuery(item);
                   setAskInput(item);
                   if (mode === "ask") {
-                    void (async () => {
-                      setAskLoading(true);
-                      try {
-                        setAskResponse(await ask(item));
-                      } finally {
-                        setAskLoading(false);
-                      }
-                    })();
+                    void runAsk(item);
                   }
                 }}
               >
@@ -199,6 +255,11 @@ export function SearchPage() {
                 <span className={`search-ai-mode search-ai-mode-${askResponse.mode}`}>
                   {askResponse.mode === "ai" ? t("search.aiBadge") : t("search.keywordBadge")}
                 </span>
+                {askResponse.model ? (
+                  <span className="muted search-ask-model-used">
+                    {t(`search.models.${askResponse.model}`)}
+                  </span>
+                ) : null}
               </div>
               <p>{askResponse.answer}</p>
               {askResponse.search_query !== askResponse.question ? (
@@ -228,14 +289,7 @@ export function SearchPage() {
                     className="search-chip"
                     onClick={() => {
                       setAskInput(item);
-                      void (async () => {
-                        setAskLoading(true);
-                        try {
-                          setAskResponse(await ask(item));
-                        } finally {
-                          setAskLoading(false);
-                        }
-                      })();
+                      void runAsk(item);
                     }}
                   >
                     {item}

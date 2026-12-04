@@ -6,7 +6,14 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..audit_service import log_audit
-from ..ai_service import ai_configured, expand_search_query, generate_search_answer, suggest_follow_up_queries
+from ..ai_service import (
+    ai_configured,
+    available_ask_models,
+    expand_search_query,
+    generate_search_answer,
+    resolve_ask_model,
+    suggest_follow_up_queries,
+)
 from ..config import get_settings
 from ..dependencies import get_current_user, require_it_master
 from ..database import get_db
@@ -59,6 +66,7 @@ async def ask_search(
     user: dict = Depends(get_current_user),
 ) -> dict:
     language = payload.language or user.get("language") or "de"
+    ask_model = resolve_ask_model(payload.model)
     if user.get("role") == ROLE_IT_MASTER and looks_like_m365_admin_question(payload.question):
         directory = await handle_directory_question(payload.question, language=language)
         if directory.get("action") in {
@@ -96,6 +104,8 @@ async def ask_search(
             ],
             "ai_available": ai_configured(),
             "assistant_name": "Ask elphen",
+            "model": ask_model,
+            "available_models": available_ask_models(),
             "m365_action": directory.get("action"),
             "m365_mode": directory.get("mode"),
         }
@@ -104,7 +114,7 @@ async def ask_search(
     mode = "keyword"
 
     if ai_configured():
-        expanded = expand_search_query(payload.question, language=language)
+        expanded = expand_search_query(payload.question, language=language, model=ask_model)
         if expanded:
             search_query = expanded
             mode = "ai"
@@ -149,6 +159,7 @@ async def ask_search(
             results,
             language=language,
             enriched_context=enriched,
+            model=ask_model,
         )
         if ai_answer:
             answer = ai_answer
@@ -171,6 +182,8 @@ async def ask_search(
         "suggested_queries": suggestions,
         "ai_available": ai_configured(),
         "assistant_name": "Ask elphen",
+        "model": ask_model,
+        "available_models": available_ask_models(),
     }
 
 
@@ -184,6 +197,8 @@ def search_suggestions(
         "ai_available": ai_configured(),
         "embeddings_available": get_settings().embeddings_configured,
         "assistant_name": "Ask elphen",
+        "available_models": available_ask_models(),
+        "default_model": resolve_ask_model(None),
     }
 
 

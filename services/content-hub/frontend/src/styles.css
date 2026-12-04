@@ -2104,6 +2104,26 @@ a {
   margin-top: 0.75rem;
 }
 
+.search-ask-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+}
+
+.search-ask-model select {
+  font: inherit;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 0.35rem 0.6rem;
+}
+
+.search-ask-model-used {
+  font-size: 0.85rem;
+}
+
 .search-ai-answer {
   margin: 1rem 0 1.5rem;
   padding: 1.25rem 1.4rem;
