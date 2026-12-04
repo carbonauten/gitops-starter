@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
@@ -57,6 +57,21 @@ export function SearchPage() {
   const [reindexBusy, setReindexBusy] = useState(false);
   const [reindexResult, setReindexResult] = useState<ReindexCounts | null>(null);
   const [reindexError, setReindexError] = useState("");
+  const askResultRef = useRef<HTMLDivElement | null>(null);
+  const didAutoAskRef = useRef(false);
+  const landingAskQueryRef = useRef(
+    initialMode === "ask" && initialQuery.trim().length >= 2 ? initialQuery.trim() : "",
+  );
+  const askModelRef = useRef(askModel);
+  const askFnRef = useRef(ask);
+
+  useEffect(() => {
+    askModelRef.current = askModel;
+  }, [askModel]);
+
+  useEffect(() => {
+    askFnRef.current = ask;
+  }, [ask]);
 
   useEffect(() => {
     setQuery(initialQuery);
@@ -119,7 +134,11 @@ export function SearchPage() {
     setAskError("");
     setShowAllSources(false);
     try {
-      setAskResponse(await ask(question, askModel));
+      const response = await askFnRef.current(question, askModelRef.current);
+      setAskResponse(response);
+      window.requestAnimationFrame(() => {
+        askResultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     } catch (err) {
       setAskError(err instanceof Error ? err.message : t("common.error"));
       setAskResponse(null);
@@ -134,6 +153,25 @@ export function SearchPage() {
     if (question.length < 2) return;
     await runAsk(question);
   }
+
+  function handleAskKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    const question = askInput.trim();
+    if (question.length < 2 || askLoading) return;
+    void runAsk(question);
+  }
+
+  // Deep links with mode=ask&q=… should actually ask, not only fill the textarea.
+  useEffect(() => {
+    if (didAutoAskRef.current) return;
+    if (mode !== "ask") return;
+    const question = landingAskQueryRef.current;
+    if (question.length < 2) return;
+    if (aiAvailable && availableModels.length === 0) return;
+    didAutoAskRef.current = true;
+    void runAsk(question);
+  }, [mode, aiAvailable, availableModels]);
 
   async function handleReindex() {
     setReindexBusy(true);
@@ -150,11 +188,11 @@ export function SearchPage() {
   }
 
   const results = data?.results ?? [];
-  const showStarterSuggestions = suggestions.length > 0 && !(mode === "ask" && askResponse);
+  const showStarterSuggestions = suggestions.length > 0 && !(mode === "ask" && (askResponse || askLoading));
 
   return (
     <section className="page search-page">
-      <header className="search-page-hero">
+      <header className={`search-page-hero${mode === "ask" && (askResponse || askLoading) ? " search-page-hero-compact" : ""}`}>
         <p className="eyebrow">{t("search.eyebrow")}</p>
         <h1>{t("search.title")}</h1>
         <p className="muted">{t("search.subtitle")}</p>
@@ -186,9 +224,14 @@ export function SearchPage() {
             <textarea
               value={askInput}
               onChange={(event) => setAskInput(event.target.value)}
+              onKeyDown={handleAskKeyDown}
               placeholder={t("search.askPlaceholder")}
               rows={3}
+              aria-describedby="search-ask-enter-hint"
             />
+            <p id="search-ask-enter-hint" className="muted search-ask-enter-hint">
+              {t("search.askEnterHint")}
+            </p>
             <div className="search-ask-actions">
               <button type="submit" className="primary-button" disabled={askLoading || askInput.trim().length < 2}>
                 {askLoading ? t("common.loading") : t("search.askSubmit")}
@@ -200,6 +243,7 @@ export function SearchPage() {
                     value={askModel}
                     onChange={(event) => handleAskModelChange(event.target.value as AskModel)}
                     aria-label={t("search.modelLabel")}
+                    disabled={askLoading}
                   >
                     {availableModels.map((item) => (
                       <option key={item} value={item}>
@@ -211,6 +255,12 @@ export function SearchPage() {
               ) : null}
               {!aiAvailable ? <p className="muted">{t("search.aiUnavailable")}</p> : null}
             </div>
+            {askLoading ? (
+              <div className="search-ask-inline-status" role="status" aria-live="polite">
+                <LoadingState label={t("search.askLoading")} />
+              </div>
+            ) : null}
+            {askError ? <p className="error-text search-ask-inline-error">{askError}</p> : null}
           </form>
         )}
       </header>
@@ -269,10 +319,7 @@ export function SearchPage() {
           {!loading && results.length > 0 ? <SearchResultList results={results} onSelect={handleSelect} /> : null}
         </>
       ) : (
-        <div className="search-ask-workspace">
-          {askLoading ? <LoadingState label={t("search.askLoading")} /> : null}
-          {askError ? <p className="error-text">{askError}</p> : null}
-
+        <div className="search-ask-workspace" ref={askResultRef}>
           {!askLoading && !askResponse && !askError ? (
             <EmptyState message={t("search.askEmptyHint")} icon="✦" />
           ) : null}

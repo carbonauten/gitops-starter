@@ -128,8 +128,9 @@ def _chat_completion(
     *,
     max_tokens: int = 700,
     model: str | None = None,
+    timeout: float = 45.0,
 ) -> str | None:
-    result = chat_completion_raw(messages, max_tokens=max_tokens, model=model)
+    result = chat_completion_raw(messages, max_tokens=max_tokens, model=model, timeout=timeout)
     if not result:
         return None
     content = result.get("content")
@@ -144,6 +145,7 @@ def chat_completion_raw(
     tool_choice: str | dict[str, Any] | None = None,
     temperature: float = 0.2,
     model: str | None = None,
+    timeout: float = 45.0,
 ) -> dict[str, Any] | None:
     """Call chat completions; optionally with tools. Returns assistant message fields."""
     settings = get_settings()
@@ -196,7 +198,7 @@ def chat_completion_raw(
             else:
                 body["tool_choice"] = "auto"
 
-        with httpx.Client(timeout=45.0) as client:
+        with httpx.Client(timeout=timeout) as client:
             response = client.post(url, headers=headers, json=body)
             response.raise_for_status()
             payload = response.json()
@@ -232,6 +234,8 @@ def expand_search_query(question: str, language: str = "de", *, model: str | Non
         f"Reply with the query only, in language {language}.\n\n"
         f"Question: {question.strip()}"
     )
+    # Keep this call short — Ask already has a keyword fallback, and a slow expand
+    # alone can push the whole /ask request past the browser timeout.
     expanded = _chat_completion(
         [
             {"role": "system", "content": "You extract concise search keywords. Reply with plain text only."},
@@ -239,6 +243,7 @@ def expand_search_query(question: str, language: str = "de", *, model: str | Non
         ],
         max_tokens=40,
         model=model,
+        timeout=12.0,
     )
     if not expanded:
         return question.strip()
@@ -288,6 +293,7 @@ def generate_search_answer(
         ],
         max_tokens=500,
         model=model,
+        timeout=25.0,
     )
 
 

@@ -145,3 +145,15 @@ def test_clean_text_strips_email_chrome():
     assert "CO2 reduction with biocarbon works." in cleaned
     assert "From:" not in cleaned
     assert "ada@example.com" not in cleaned
+
+
+def test_search_ask_returns_clear_message_without_sources(auth_client):
+    response = auth_client.post(
+        "/api/search/ask",
+        json={"question": "erkläre mir erneuerbare energien", "language": "de"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["answer"]
+    assert "keine passenden Quellen" in payload["answer"]
+    assert payload["results"] == []

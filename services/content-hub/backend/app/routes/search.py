@@ -30,6 +30,7 @@ from ..search_service import (
     list_recent_certificates,
     looks_like_certificate_inventory,
     merge_results,
+    no_source_answer,
     search_content,
 )
 
@@ -166,7 +167,7 @@ async def ask_search(
             mode = "ai"
 
     if not answer:
-        answer = build_keyword_answer(payload.question, results) or ""
+        answer = build_keyword_answer(payload.question, results, language=language) or no_source_answer(language)
 
     suggestions = suggest_follow_up_queries(payload.question, results, language=language)
     if not suggestions:

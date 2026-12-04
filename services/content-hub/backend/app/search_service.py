@@ -338,9 +338,31 @@ def build_suggestions(db: Session, limit: int = 8) -> list[str]:
     return suggestions[:limit]
 
 
-def build_keyword_answer(question: str, results: list[SearchResult]) -> str:
+def no_source_answer(language: str = "de") -> str:
+    """Clear empty-state copy when Ask finds nothing in platform content."""
+    lang = (language or "de").lower()
+    if lang.startswith("zh"):
+        return (
+            "在平台内容中没有找到相关来源。"
+            "Ask elphen 只根据你们的文章、文件和证书作答，"
+            "无法提供未收录在 elphen 中的一般性说明。"
+        )
+    if lang.startswith("en"):
+        return (
+            "I couldn't find matching sources in the platform content. "
+            "Ask elphen answers from your articles, files, and certificates — "
+            "it can't give general explanations that aren't stored in elphen."
+        )
+    return (
+        "Dazu finde ich in den Plattform-Inhalten keine passenden Quellen. "
+        "Ask elphen beantwortet Fragen zu euren Artikeln, Dateien und Zertifikaten — "
+        "allgemeine Erklärungen ohne Hinterlegung in elphen kann ich nicht liefern."
+    )
+
+
+def build_keyword_answer(question: str, results: list[SearchResult], *, language: str = "de") -> str:
     if not results:
-        return ""
+        return no_source_answer(language)
     if looks_like_certificate_inventory(question):
         certs = [item for item in results if item.type == "certificate"]
         if certs:

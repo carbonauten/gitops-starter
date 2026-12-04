@@ -473,6 +473,7 @@
     "askPlaceholder": "z. B. Welche Zertifikate laufen dieses Quartal ab?",
     "askSubmit": "Antwort erhalten",
     "askLoading": "Ask elphen analysiert eure Inhalte…",
+    "askEnterHint": "Enter sendet die Frage · Shift+Enter für Zeilenumbruch",
     "answerTitle": "Antwort von Ask elphen",
     "sourcesTitle": "Quellen aus der Plattform",
     "sourcesCount": "{{count}} Treffer",

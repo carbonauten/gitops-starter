@@ -473,6 +473,7 @@
     "askPlaceholder": "例如：本季度哪些证书即将到期？",
     "askSubmit": "获取答案",
     "askLoading": "Ask elphen 正在分析你们的内容…",
+    "askEnterHint": "按 Enter 发送问题 · Shift+Enter 换行",
     "answerTitle": "Ask elphen 的回答",
     "sourcesTitle": "平台来源",
     "sourcesCount": "{{count}} 条匹配",
