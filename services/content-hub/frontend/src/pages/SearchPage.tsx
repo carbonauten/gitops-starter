@@ -45,7 +45,16 @@ export function SearchPage() {
   const initialMode = searchParams.get("mode") === "ask" ? "ask" : "search";
 
   const { query, setQuery, type, setType, data, loading, error, ask } = useDebouncedSearch();
-  const { suggestions, aiAvailable, embeddingsAvailable, availableModels, defaultModel } = useSearchSuggestions();
+  const {
+    suggestions,
+    aiAvailable,
+    embeddingsAvailable,
+    availableModels,
+    defaultModel,
+    webSearchEnabled,
+    aiCreditAlerts,
+    setAiCreditAlerts,
+  } = useSearchSuggestions();
   const { isItMaster } = usePermissions();
   const [mode, setMode] = useState<"search" | "ask">(initialMode);
   const [askInput, setAskInput] = useState(initialQuery);
@@ -54,6 +63,7 @@ export function SearchPage() {
   const [askError, setAskError] = useState("");
   const [askResponse, setAskResponse] = useState<SearchAskResponse | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
+  const [creditAlertDismissed, setCreditAlertDismissed] = useState(false);
   const [reindexBusy, setReindexBusy] = useState(false);
   const [reindexResult, setReindexResult] = useState<ReindexCounts | null>(null);
   const [reindexError, setReindexError] = useState("");
@@ -136,6 +146,10 @@ export function SearchPage() {
     try {
       const response = await askFnRef.current(question, askModelRef.current);
       setAskResponse(response);
+      if (response.ai_credit_alerts?.length) {
+        setAiCreditAlerts(response.ai_credit_alerts);
+        setCreditAlertDismissed(false);
+      }
       window.requestAnimationFrame(() => {
         askResultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
@@ -146,6 +160,14 @@ export function SearchPage() {
       setAskLoading(false);
     }
   }
+
+  const visibleCreditAlerts = !creditAlertDismissed && isItMaster ? aiCreditAlerts : [];
+  const askModeBadge =
+    askResponse?.mode === "web"
+      ? t("search.webBadge")
+      : askResponse?.mode === "ai"
+        ? t("search.aiBadge")
+        : t("search.keywordBadge");
 
   async function handleAskSubmit(event: FormEvent) {
     event.preventDefault();
@@ -192,10 +214,31 @@ export function SearchPage() {
 
   return (
     <section className="page search-page">
+      {visibleCreditAlerts.map((alert) => (
+        <div
+          key={`${alert.provider}-${alert.code || alert.message}`}
+          className={`search-credit-alert search-credit-alert-${alert.level === "critical" ? "critical" : "warning"}`}
+          role="alert"
+        >
+          <div>
+            <p className="search-panel-label">{t("search.creditAlertTitle")}</p>
+            <p>{alert.message}</p>
+            {alert.provider === "gpt" ? (
+              <p className="muted">{t("search.creditAlertHintGpt")}</p>
+            ) : null}
+          </div>
+          <button type="button" className="ghost-button" onClick={() => setCreditAlertDismissed(true)}>
+            {t("common.dismiss", { defaultValue: "OK" })}
+          </button>
+        </div>
+      ))}
+
       <header className={`search-page-hero${mode === "ask" && (askResponse || askLoading) ? " search-page-hero-compact" : ""}`}>
         <p className="eyebrow">{t("search.eyebrow")}</p>
         <h1>{t("search.title")}</h1>
-        <p className="muted">{t("search.subtitle")}</p>
+        <p className="muted">
+          {webSearchEnabled ? t("search.subtitleWithWeb") : t("search.subtitle")}
+        </p>
         <div className="search-mode-tabs" role="tablist" aria-label={t("search.modeLabel")}>
           <button
             type="button"
@@ -329,9 +372,7 @@ export function SearchPage() {
               <div className="search-ai-answer-head">
                 <h2>{t("search.answerTitle")}</h2>
                 <div className="search-ai-answer-meta">
-                  <span className={`search-ai-mode search-ai-mode-${askResponse.mode}`}>
-                    {askResponse.mode === "ai" ? t("search.aiBadge") : t("search.keywordBadge")}
-                  </span>
+                  <span className={`search-ai-mode search-ai-mode-${askResponse.mode}`}>{askModeBadge}</span>
                   {askResponse.model ? (
                     <span className="muted search-ask-model-used">{t(`search.models.${askResponse.model}`)}</span>
                   ) : null}
@@ -342,6 +383,20 @@ export function SearchPage() {
                   <p key={`ask-answer-${index}`}>{paragraph}</p>
                 ))}
               </div>
+              {askResponse.web_citations?.length ? (
+                <div className="search-web-citations">
+                  <p className="search-panel-label">{t("search.webSourcesTitle")}</p>
+                  <ul>
+                    {askResponse.web_citations.slice(0, 6).map((citation) => (
+                      <li key={citation.url}>
+                        <a href={citation.url} target="_blank" rel="noreferrer noopener">
+                          {citation.title || citation.url}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </article>
           ) : null}
 

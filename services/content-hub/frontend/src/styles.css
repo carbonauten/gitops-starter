@@ -2276,6 +2276,55 @@ a {
   color: var(--text-muted);
 }
 
+.search-ai-mode-web {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.search-web-citations {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.search-web-citations ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.search-web-citations a {
+  color: var(--primary-dark);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.search-credit-alert {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-bottom: 1rem;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+}
+
+.search-credit-alert-critical {
+  border-color: #ef4444;
+  background: #fef2f2;
+}
+
+.search-credit-alert .search-panel-label {
+  color: inherit;
+}
+
+.search-credit-alert p {
+  margin: 0.15rem 0 0;
+}
+
 .search-page-suggestions {
   margin-bottom: 1.25rem;
 }

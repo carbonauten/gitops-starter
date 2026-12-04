@@ -157,10 +157,16 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
+    # Optional Admin key + monthly USD budget → in-app low-credit warning for ChatGPT/OpenAI.
+    openai_admin_api_key: str = ""
+    openai_monthly_budget_usd: float = 0.0
+    openai_credit_alert_threshold: float = 0.8
     # xAI Grok (OpenAI-compatible) for Ask elphen model choice
     xai_api_key: str = ""
     xai_model: str = "grok-3-mini"
     ask_default_model: str = "gpt"  # gpt | grok
+    # When platform RAG finds nothing, Ask may search the public web and answer via GPT/Grok.
+    ask_web_search_enabled: bool = True
 
     reputation_crawl_enabled: bool = True
     reputation_crawl_interval_hours: int = 6

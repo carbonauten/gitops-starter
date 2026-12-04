@@ -178,17 +178,36 @@ export type SearchResponse = {
 
 export type AskModel = "gpt" | "grok";
 
+export type WebCitation = {
+  title: string;
+  url: string;
+  snippet?: string;
+};
+
+export type AiCreditAlert = {
+  provider: string;
+  level: "warning" | "critical" | string;
+  code?: string;
+  message: string;
+  spend_usd?: number;
+  budget_usd?: number;
+  updated_at?: string;
+  source?: string;
+};
+
 export type SearchAskResponse = {
   question: string;
   search_query: string;
   answer: string;
-  mode: "ai" | "keyword";
+  mode: "ai" | "keyword" | "web";
   results: SearchResult[];
   counts: Record<SearchResultType, number>;
   suggested_queries: string[];
   ai_available: boolean;
   model?: AskModel | null;
   available_models?: AskModel[];
+  web_citations?: WebCitation[];
+  ai_credit_alerts?: AiCreditAlert[];
 };
 
 export type ReindexCounts = {
@@ -1280,6 +1299,8 @@ export async function fetchSearchSuggestions(): Promise<{
   assistant_name?: string;
   available_models?: AskModel[];
   default_model?: AskModel | null;
+  web_search_enabled?: boolean;
+  ai_credit_alerts?: AiCreditAlert[];
 }> {
   return request<{
     suggestions: string[];
@@ -1288,6 +1309,8 @@ export async function fetchSearchSuggestions(): Promise<{
     assistant_name?: string;
     available_models?: AskModel[];
     default_model?: AskModel | null;
+    web_search_enabled?: boolean;
+    ai_credit_alerts?: AiCreditAlert[];
   }>("/api/search/suggestions");
 }
 
