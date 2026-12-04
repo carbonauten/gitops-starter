@@ -475,7 +475,10 @@
     "askLoading": "Ask elphen analysiert eure Inhalte…",
     "answerTitle": "Antwort von Ask elphen",
     "sourcesTitle": "Quellen aus der Plattform",
-    "followUp": "Weitere Fragen",
+    "sourcesCount": "{{count}} Treffer",
+    "showMoreSources": "{{count}} weitere Quellen anzeigen",
+    "askEmptyHint": "Stelle eine Frage — Ask elphen antwortet kurz und zeigt die relevanten Quellen darunter.",
+    "followUp": "Weiter fragen",
     "aiBadge": "KI-Antwort",
     "keywordBadge": "Textsuche",
     "expandedQuery": "Suchbegriffe",
@@ -493,6 +496,7 @@
     },
     "reindex": {
       "title": "Suchindex",
+      "summary": "Nur für IT — Embeddings aktualisieren",
       "hint": "Aktualisiert die KI-Embeddings für bestehende Inhalte — z. B. nach dem ersten Aktivieren der KI oder einem Wechsel des Embedding-Modells. Neue und bearbeitete Inhalte werden automatisch indexiert.",
       "action": "Suchindex aktualisieren",
       "result": "{{article}} Artikel, {{certificate}} Zertifikate, {{file}} Dateien indexiert ({{failed}} fehlgeschlagen)."

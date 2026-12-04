@@ -475,7 +475,10 @@
     "askLoading": "Ask elphen 正在分析你们的内容…",
     "answerTitle": "Ask elphen 的回答",
     "sourcesTitle": "平台来源",
-    "followUp": "后续问题",
+    "sourcesCount": "{{count}} 条匹配",
+    "showMoreSources": "再显示 {{count}} 条来源",
+    "askEmptyHint": "提出问题——Ask elphen 会简要作答，并在下方列出相关来源。",
+    "followUp": "继续提问",
     "aiBadge": "AI 答案",
     "keywordBadge": "文本搜索",
     "expandedQuery": "搜索词",
@@ -493,6 +496,7 @@
     },
     "reindex": {
       "title": "搜索索引",
+      "summary": "仅 IT — 刷新向量索引",
       "hint": "为现有内容刷新语义搜索的向量索引——例如首次启用 AI 后，或更换了向量模型之后。新建和编辑的内容会自动建立索引。",
       "action": "更新搜索索引",
       "result": "已索引 {{article}} 篇文章、{{certificate}} 个证书、{{file}} 个文件（{{failed}} 个失败）。"

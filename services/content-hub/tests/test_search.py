@@ -106,3 +106,42 @@ def test_search_matches_individual_terms(auth_client):
     response = auth_client.get("/api/search", params={"q": "zertifikate produkt"})
     assert response.status_code == 200
     assert any(item["title"] == "Produktzertifikat Alpha" for item in response.json()["results"])
+
+
+def test_search_snippets_strip_email_headers(auth_client):
+    auth_client.post(
+        "/api/articles",
+        json={
+            "title": "Re: Fw: Information for Carbonauten India Ltd.",
+            "content": (
+                "Von: Ralla Rajeev <ralla@example.com>; "
+                "An: Nikhil Gunza <nikhil@example.com>; "
+                "Datum: 2026-09-14; "
+                "Betreff: Re: Fw: Information\n\n"
+                "Der CO2 Ausstoss sinkt durch unsere Pflanzenkohle in Indien."
+            ),
+        },
+    )
+    response = auth_client.get("/api/search", params={"q": "CO2 Ausstoss"})
+    assert response.status_code == 200
+    match = next(
+        item
+        for item in response.json()["results"]
+        if item["title"] == "Re: Fw: Information for Carbonauten India Ltd."
+    )
+    snippet = match["snippet"] or ""
+    assert "Pflanzenkohle" in snippet
+    assert "Von:" not in snippet
+    assert "ralla@example.com" not in snippet
+    assert "Betreff:" not in snippet
+
+
+def test_clean_text_strips_email_chrome():
+    from app.search_service import _clean_text
+
+    cleaned = _clean_text(
+        "From: Ada <ada@example.com>\nSubject: Hello\n\nCO2 reduction with biocarbon works."
+    )
+    assert "CO2 reduction with biocarbon works." in cleaned
+    assert "From:" not in cleaned
+    assert "ada@example.com" not in cleaned

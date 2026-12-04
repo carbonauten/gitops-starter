@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
@@ -19,6 +19,7 @@ import { usePermissions } from "../hooks/usePermissions";
 
 const FILTERS: Array<SearchResultType | ""> = ["", "article", "file", "certificate"];
 const ASK_MODEL_STORAGE_KEY = "elphen.ask.model";
+const ASK_SOURCES_PREVIEW = 4;
 
 function readStoredAskModel(): AskModel | null {
   try {
@@ -27,6 +28,13 @@ function readStoredAskModel(): AskModel | null {
   } catch {
     return null;
   }
+}
+
+function formatAskAnswer(answer: string): string[] {
+  return answer
+    .split(/\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
 }
 
 export function SearchPage() {
@@ -45,6 +53,7 @@ export function SearchPage() {
   const [askLoading, setAskLoading] = useState(false);
   const [askError, setAskError] = useState("");
   const [askResponse, setAskResponse] = useState<SearchAskResponse | null>(null);
+  const [showAllSources, setShowAllSources] = useState(false);
   const [reindexBusy, setReindexBusy] = useState(false);
   const [reindexResult, setReindexResult] = useState<ReindexCounts | null>(null);
   const [reindexError, setReindexError] = useState("");
@@ -79,6 +88,19 @@ export function SearchPage() {
     setSearchParams(params, { replace: true });
   }, [askInput, mode, query, setSearchParams]);
 
+  const askAnswerParagraphs = useMemo(
+    () => (askResponse?.answer ? formatAskAnswer(askResponse.answer) : []),
+    [askResponse?.answer],
+  );
+
+  const visibleAskSources = useMemo(() => {
+    if (!askResponse?.results?.length) return [];
+    if (showAllSources || askResponse.results.length <= ASK_SOURCES_PREVIEW) {
+      return askResponse.results;
+    }
+    return askResponse.results.slice(0, ASK_SOURCES_PREVIEW);
+  }, [askResponse?.results, showAllSources]);
+
   function handleSelect(result: SearchResult) {
     navigateToSearchResult(result, navigate);
   }
@@ -95,6 +117,7 @@ export function SearchPage() {
   async function runAsk(question: string) {
     setAskLoading(true);
     setAskError("");
+    setShowAllSources(false);
     try {
       setAskResponse(await ask(question, askModel));
     } catch (err) {
@@ -127,6 +150,7 @@ export function SearchPage() {
   }
 
   const results = data?.results ?? [];
+  const showStarterSuggestions = suggestions.length > 0 && !(mode === "ask" && askResponse);
 
   return (
     <section className="page search-page">
@@ -191,7 +215,7 @@ export function SearchPage() {
         )}
       </header>
 
-      {suggestions.length > 0 ? (
+      {showStarterSuggestions ? (
         <div className="search-suggestions-block search-page-suggestions">
           <p className="search-panel-label">{t("search.suggestions")}</p>
           <div className="search-chip-row">
@@ -245,41 +269,60 @@ export function SearchPage() {
           {!loading && results.length > 0 ? <SearchResultList results={results} onSelect={handleSelect} /> : null}
         </>
       ) : (
-        <>
+        <div className="search-ask-workspace">
           {askLoading ? <LoadingState label={t("search.askLoading")} /> : null}
           {askError ? <p className="error-text">{askError}</p> : null}
+
+          {!askLoading && !askResponse && !askError ? (
+            <EmptyState message={t("search.askEmptyHint")} icon="✦" />
+          ) : null}
+
           {askResponse?.answer ? (
             <article className="search-ai-answer">
               <div className="search-ai-answer-head">
                 <h2>{t("search.answerTitle")}</h2>
-                <span className={`search-ai-mode search-ai-mode-${askResponse.mode}`}>
-                  {askResponse.mode === "ai" ? t("search.aiBadge") : t("search.keywordBadge")}
-                </span>
-                {askResponse.model ? (
-                  <span className="muted search-ask-model-used">
-                    {t(`search.models.${askResponse.model}`)}
+                <div className="search-ai-answer-meta">
+                  <span className={`search-ai-mode search-ai-mode-${askResponse.mode}`}>
+                    {askResponse.mode === "ai" ? t("search.aiBadge") : t("search.keywordBadge")}
                   </span>
-                ) : null}
+                  {askResponse.model ? (
+                    <span className="muted search-ask-model-used">{t(`search.models.${askResponse.model}`)}</span>
+                  ) : null}
+                </div>
               </div>
-              <p>{askResponse.answer}</p>
-              {askResponse.search_query !== askResponse.question ? (
-                <p className="muted">
-                  {t("search.expandedQuery")}: {askResponse.search_query}
-                </p>
-              ) : null}
+              <div className="search-ai-answer-body">
+                {askAnswerParagraphs.map((paragraph, index) => (
+                  <p key={`ask-answer-${index}`}>{paragraph}</p>
+                ))}
+              </div>
             </article>
           ) : null}
+
           {!askLoading && askResponse && askResponse.results.length === 0 && !askResponse.answer ? (
             <EmptyState message={t("search.noResults")} icon="⌕" />
           ) : null}
+
           {askResponse?.results.length ? (
-            <>
-              <h2 className="search-sources-title">{t("search.sourcesTitle")}</h2>
-              <SearchResultList results={askResponse.results} onSelect={handleSelect} />
-            </>
+            <section className="search-ask-sources" aria-labelledby="search-ask-sources-title">
+              <div className="search-ask-sources-head">
+                <h2 id="search-ask-sources-title" className="search-sources-title">
+                  {t("search.sourcesTitle")}
+                </h2>
+                <p className="muted search-ask-sources-count">
+                  {t("search.sourcesCount", { count: askResponse.results.length })}
+                </p>
+              </div>
+              <SearchResultList results={visibleAskSources} onSelect={handleSelect} compact />
+              {!showAllSources && askResponse.results.length > ASK_SOURCES_PREVIEW ? (
+                <button type="button" className="ghost-button search-ask-sources-more" onClick={() => setShowAllSources(true)}>
+                  {t("search.showMoreSources", { count: askResponse.results.length - ASK_SOURCES_PREVIEW })}
+                </button>
+              ) : null}
+            </section>
           ) : null}
+
           {askResponse?.suggested_queries?.length ? (
-            <div className="search-suggestions-block">
+            <div className="search-suggestions-block search-ask-followups">
               <p className="search-panel-label">{t("search.followUp")}</p>
               <div className="search-chip-row">
                 {askResponse.suggested_queries.map((item) => (
@@ -298,7 +341,7 @@ export function SearchPage() {
               </div>
             </div>
           ) : null}
-        </>
+        </div>
       )}
 
       {mode === "search" && data?.counts ? (
@@ -318,12 +361,13 @@ export function SearchPage() {
         </div>
       ) : null}
 
-      {isItMaster && embeddingsAvailable ? (
-        <div className="search-reindex-panel">
-          <div>
-            <p className="search-panel-label">{t("search.reindex.title")}</p>
-            <p className="muted">{t("search.reindex.hint")}</p>
-          </div>
+      {mode === "search" && isItMaster && embeddingsAvailable ? (
+        <details className="search-reindex-panel">
+          <summary>
+            <span className="search-panel-label">{t("search.reindex.title")}</span>
+            <span className="muted">{t("search.reindex.summary")}</span>
+          </summary>
+          <p className="muted">{t("search.reindex.hint")}</p>
           <button type="button" className="ghost-button" disabled={reindexBusy} onClick={() => void handleReindex()}>
             {reindexBusy ? t("common.loading") : t("search.reindex.action")}
           </button>
@@ -338,7 +382,7 @@ export function SearchPage() {
             </p>
           ) : null}
           {reindexError ? <p className="error-text">{reindexError}</p> : null}
-        </div>
+        </details>
       ) : null}
     </section>
   );

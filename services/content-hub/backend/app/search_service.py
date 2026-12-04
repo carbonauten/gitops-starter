@@ -74,8 +74,26 @@ def looks_like_certificate_inventory(question: str) -> bool:
     return mentions_cert and inventory
 
 
+_EMAIL_HEADER_LINE_RE = re.compile(
+    r"(?im)^(?:von|from|an|to|cc|bcc|datum|date|sent|betreff|subject|reply-to|weitergeleitet von|forwarded by)\s*:\s*.+$"
+)
+_EMAIL_HEADER_INLINE_RE = re.compile(
+    r"(?i)\b(?:von|from|an|to|cc|bcc|datum|date|sent|betreff|subject|reply-to)\s*:\s*[^;\n|•]+(?:;|\||•)?"
+)
+_EMAIL_SEPARATOR_RE = re.compile(r"(?m)^[-_]{5,}\s*$")
+
+
+def _strip_email_chrome(text: str) -> str:
+    """Drop mail headers / separators so snippets stay readable for non-technical users."""
+    cleaned = HTML_TAG_RE.sub("\n", text or "")
+    cleaned = _EMAIL_HEADER_LINE_RE.sub(" ", cleaned)
+    cleaned = _EMAIL_SEPARATOR_RE.sub(" ", cleaned)
+    cleaned = _EMAIL_HEADER_INLINE_RE.sub(" ", cleaned)
+    return cleaned
+
+
 def _clean_text(text: str) -> str:
-    return " ".join(HTML_TAG_RE.sub(" ", text or "").split())
+    return " ".join(_strip_email_chrome(text).split())
 
 
 def _snippet(text: str, query: str, max_len: int = 160) -> str:
@@ -83,7 +101,7 @@ def _snippet(text: str, query: str, max_len: int = 160) -> str:
     if not cleaned:
         return ""
     lower = cleaned.lower()
-    idx = lower.find(query.lower())
+    idx = lower.find(query.lower()) if query else -1
     if idx == -1:
         return cleaned[:max_len]
     start = max(0, idx - 50)
