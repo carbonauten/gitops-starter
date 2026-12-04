@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field
 
 from ..ai_service import (
     ai_configured,
+    available_ask_models,
     draft_article_from_notes,
+    resolve_ask_model,
     rewrite_article,
     summarize_article,
     translate_article,
@@ -70,6 +72,8 @@ def ai_status(_user: dict = Depends(get_current_user)) -> dict:
         "embeddings_available": get_settings().embeddings_configured,
         "features": features,
         "assistant_name": "Ask elphen",
+        "available_models": available_ask_models(),
+        "default_model": resolve_ask_model(None),
     }
 
 

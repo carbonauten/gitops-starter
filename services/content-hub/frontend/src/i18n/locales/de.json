@@ -479,7 +479,12 @@
     "aiBadge": "KI-Antwort",
     "keywordBadge": "Textsuche",
     "expandedQuery": "Suchbegriffe",
-    "aiUnavailable": "Ask elphen mit voller KI ist verfügbar, sobald Azure OpenAI oder OpenAI konfiguriert ist. Bis dahin gibt es eine Zusammenfassung aus Treffern.",
+    "aiUnavailable": "Ask elphen mit voller KI ist verfügbar, sobald Azure OpenAI, OpenAI oder xAI (Grok) konfiguriert ist. Bis dahin gibt es eine Zusammenfassung aus Treffern.",
+    "modelLabel": "Modell",
+    "models": {
+      "gpt": "GPT",
+      "grok": "Grok"
+    },
     "types": {
       "all": "Alle",
       "article": "Artikel",

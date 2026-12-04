@@ -377,7 +377,12 @@
     "aiBadge": "AI answer",
     "keywordBadge": "Text search",
     "expandedQuery": "Search terms",
-    "aiUnavailable": "Full Ask elphen AI is available once Azure OpenAI or OpenAI is configured. Until then you get a summary from matching content.",
+    "aiUnavailable": "Full Ask elphen AI is available once Azure OpenAI, OpenAI, or xAI (Grok) is configured. Until then you get a summary from matching content.",
+    "modelLabel": "Model",
+    "models": {
+      "gpt": "GPT",
+      "grok": "Grok"
+    },
     "types": {
       "all": "All",
       "article": "Articles",

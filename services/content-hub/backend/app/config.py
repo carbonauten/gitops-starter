@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
+    # xAI Grok (OpenAI-compatible) for Ask elphen model choice
+    xai_api_key: str = ""
+    xai_model: str = "grok-3-mini"
+    ask_default_model: str = "gpt"  # gpt | grok
 
     reputation_crawl_enabled: bool = True
     reputation_crawl_interval_hours: int = 6
@@ -307,10 +311,18 @@ class Settings(BaseSettings):
         return bool(self.sync_peer_url.strip() and self.sync_api_key.strip())
 
     @property
-    def ai_search_configured(self) -> bool:
+    def gpt_configured(self) -> bool:
         if self.azure_openai_endpoint.strip() and self.azure_openai_api_key.strip():
             return bool(self.azure_openai_deployment.strip())
         return bool(self.openai_api_key.strip())
+
+    @property
+    def grok_configured(self) -> bool:
+        return bool(self.xai_api_key.strip())
+
+    @property
+    def ai_search_configured(self) -> bool:
+        return self.gpt_configured or self.grok_configured
 
     @property
     def embeddings_configured(self) -> bool:

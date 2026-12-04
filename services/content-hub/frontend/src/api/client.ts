@@ -176,6 +176,8 @@ export type SearchResponse = {
   ai_available: boolean;
 };
 
+export type AskModel = "gpt" | "grok";
+
 export type SearchAskResponse = {
   question: string;
   search_query: string;
@@ -185,6 +187,8 @@ export type SearchAskResponse = {
   counts: Record<SearchResultType, number>;
   suggested_queries: string[];
   ai_available: boolean;
+  model?: AskModel | null;
+  available_models?: AskModel[];
 };
 
 export type ReindexCounts = {
@@ -1256,12 +1260,13 @@ export async function askSearch(
   question: string,
   language?: string,
   type?: SearchResultType,
+  model?: AskModel,
 ): Promise<SearchAskResponse> {
   return request<SearchAskResponse>(
     "/api/search/ask",
     {
       method: "POST",
-      body: JSON.stringify({ question, language, type: type || null }),
+      body: JSON.stringify({ question, language, type: type || null, model: model || null }),
     },
     45000,
   );
@@ -1272,10 +1277,17 @@ export async function fetchSearchSuggestions(): Promise<{
   ai_available: boolean;
   embeddings_available?: boolean;
   assistant_name?: string;
+  available_models?: AskModel[];
+  default_model?: AskModel | null;
 }> {
-  return request<{ suggestions: string[]; ai_available: boolean; embeddings_available?: boolean; assistant_name?: string }>(
-    "/api/search/suggestions",
-  );
+  return request<{
+    suggestions: string[];
+    ai_available: boolean;
+    embeddings_available?: boolean;
+    assistant_name?: string;
+    available_models?: AskModel[];
+    default_model?: AskModel | null;
+  }>("/api/search/suggestions");
 }
 
 export async function reindexSearch(): Promise<{ counts: ReindexCounts; embeddings_available: boolean }> {

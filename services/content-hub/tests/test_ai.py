@@ -212,3 +212,62 @@ def test_search_ask_includes_assistant_name(auth_client):
     )
     assert response.status_code == 200
     assert response.json()["assistant_name"] == "Ask elphen"
+
+
+def test_resolve_ask_model_prefers_requested_when_available(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("XAI_API_KEY", "xai-test")
+    monkeypatch.setenv("ASK_DEFAULT_MODEL", "gpt")
+    from app.ai_service import available_ask_models, resolve_ask_model
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    assert available_ask_models() == ["gpt", "grok"]
+    assert resolve_ask_model("grok") == "grok"
+    assert resolve_ask_model(None) == "gpt"
+    assert resolve_ask_model("unknown") == "gpt"
+    get_settings.cache_clear()
+
+
+def test_search_ask_passes_model_to_answer(auth_client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("XAI_API_KEY", "xai-test")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    auth_client.post("/api/articles", json={"title": "Biochar Update", "content": "New kiln online"})
+    seen: dict[str, str | None] = {"model": None}
+
+    def fake_answer(question, results, *, language="de", enriched_context=None, model=None):
+        seen["model"] = model
+        return "Answer from selected model"
+
+    with patch("app.routes.search.expand_search_query", return_value="biochar"), patch(
+        "app.routes.search.generate_search_answer", side_effect=fake_answer
+    ):
+        response = auth_client.post(
+            "/api/search/ask",
+            json={"question": "biochar kiln status", "language": "en", "model": "grok"},
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["model"] == "grok"
+    assert "grok" in payload["available_models"]
+    assert seen["model"] == "grok"
+    get_settings.cache_clear()
+
+
+def test_search_suggestions_lists_available_models(auth_client, monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "xai-test")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    response = auth_client.get("/api/search/suggestions")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ai_available"] is True
+    assert payload["available_models"] == ["grok"]
+    assert payload["default_model"] == "grok"
+    get_settings.cache_clear()
