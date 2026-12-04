@@ -1,45 +1,34 @@
 /**
- * Placeholder copy for the public elphen marketing site (home + legal pages).
+ * Copy for the public Elphen marketing site (home + legal pages).
  *
- * Everything in here is DRAFT content written to match the look of the elphen
- * design mockup, not verified company fact. Before this goes live, replace:
- *   - every `[...]` bracketed placeholder below (legal address, register
- *     number, VAT ID, bank details)
- *   - the product/project copy with real offerings and case studies
- *   - the "Über elphen" text with an approved company description
- *
- * This is the single file to edit for that - nothing else in the marketing
- * site hardcodes copy.
+ * Body copy is aligned with "ELPHEN Website_Entwurf_04".
+ * Legal placeholders in impressum/datenschutz ([…]) still need confirmation
+ * before go-live.
  */
 
 export const nav = {
   brandTagline: "regenerative products and ecosystems",
   links: [
-    { label: "Über", href: "#ueber" },
     { label: "Produkte", href: "#produkte" },
-    { label: "Technologie", href: "#technologie" },
     { label: "Projekte", href: "#projekte" },
+    { label: "Technologien", href: "#technologien" },
+    { label: "Über", href: "#ueber" },
   ],
-  cta: "Kontakt aufnehmen",
+  cta: "Elphen-Aktionär werden",
 };
 
 export const hero = {
-  headline: "Green Tech industriell skalieren",
-};
-
-export const about = {
-  heading: "Über elphen AG",
-  // DRAFT - replace with an approved company description.
-  paragraph:
-    "elphen entwickelt regenerative Produkte und Kreislauf-Ökosysteme für die Industrie: aus " +
-    "Reststoffen und Biomasse entstehen Werkstoffe, Energie und neue Wertschöpfungsketten, die " +
-    "fossile Rohstoffe ersetzen. Wir verbinden Verfahrenstechnik, Chemie und Projektentwicklung, " +
-    "um Kreislaufwirtschaft industriell nutzbar zu machen.",
-  worldwideHeading: "weltweit tätig",
-  // DRAFT - replace with real locations/markets once confirmed.
-  worldwideParagraph:
-    "Mit Projekten und Partnerinnen in Europa, Nordamerika und Asien bringen wir regenerative " +
-    "Produktionsverfahren dorthin, wo Reststoffe anfallen und Industrien sie brauchen.",
+  eyebrow: "ELPHEN AG",
+  tagline: "regenerative products and ecosystems",
+  headline: "Regenerativer Kapitalismus: Mehr zurückgeben, mehr erwirtschaften.",
+  paragraphs: [
+    "Elphen verwertet holzige Reststoffe und organische Abfälle und erzeugt daraus werthaltige Produkte. Dabei entstehen neuartige Materialien für eine Vielzahl industrieller Anwendungen sowie einzigartige Ökosysteme. Das Ziel: Bio-Alternativen wirtschaftlich überlegen zu machen.",
+    "Grundlage dafür sind innovative Technologien, die günstige Preise, bessere Qualitäten und eine messbare ökologische Wirkung ermöglichen. So entsteht eine Form der Wertschöpfung, bei der wirtschaftlicher Erfolg die Regeneration vorantreibt.",
+  ],
+  closing:
+    "Die besten Geschäfte sind die, bei denen am Ende alle mehr haben als vorher. Sogar die Umwelt. Wer sich als Aktionär an Elphen beteiligt, investiert in eine bessere Zukunft – auch in die eigene.",
+  cta: "Elphen-Aktionär werden",
+  ctaHref: "#kontakt",
 };
 
 export type ProductCategory = {
@@ -47,62 +36,160 @@ export type ProductCategory = {
   description: string;
 };
 
-// DRAFT category names/descriptions - replace with the real product portfolio.
+export const productsSection = {
+  eyebrow: "Produkte",
+  heading: "Weniger fossile Rohstoffe. Mehr Wert.",
+  intro:
+    "Was Elphen aus organischen Reststoffen herausholt, eröffnet ganz unterschiedlichen Industrien neue Möglichkeiten. Die Ambition dahinter: Die Produkte sollen sich nicht nur ökologisch, sondern gerade durch Qualität und Preis durchsetzen.",
+  cta: "Zu den Produkten",
+  ctaHref: "#produkte",
+};
+
 export const products: ProductCategory[] = [
   {
-    title: "Kunststoffe & Compounds",
-    description: "Biobasierte und kreislauffähige Compounds als Ersatz für fossile Kunststoffe.",
+    title: "Compounds",
+    description:
+      "30–50 % Biokohlenstoff im Kunststoff für niedrige Preise und CO₂-negative Bilanzen sowie verbesserte Eigenschaften.",
   },
   {
-    title: "Biomasse",
-    description: "Aufbereitung und Veredelung von Rest- und Biomasseströmen zu Industrierohstoffen.",
+    title: "Batterie",
+    description:
+      "Bio Hard Carbon u. a. aus Baumrinde als kostengünstiges Anodenmaterial für Natrium-Ionen-Batterien.",
   },
   {
-    title: "Lederersatz",
-    description: "Pflanzenbasierte Materialien als regenerative Alternative zu Leder.",
+    title: "Pyrolyseöle",
+    description:
+      "Günstiger Rohstoff für Biochemikalien, Biostimulanz mit bioziden Effekten, SAF, konzentrierte Essigsäure.",
   },
   {
-    title: "Chemie",
-    description: "Grundstoffe und Spezialchemikalien aus regenerativen Prozessen.",
+    title: "Metallurgie, Energie",
+    description:
+      "Preiswerte Kokse, Pellets und Pulver als biogene Alternativen zu fossilen Kohlenstoffen.",
   },
   {
-    title: "Lebensmittelwirtschaft",
-    description: "Verwertung von Reststoffen aus der Lebensmittelproduktion in neue Produktlinien.",
+    title: "High Tech",
+    description:
+      "Biogene Ausgangsstoffe für Hochleistungsmaterialien wie Graphit und Graphen (in Entwicklung).",
   },
   {
-    title: "Energie",
-    description: "Energetische Nutzung von Reststoffen entlang der Kreislaufkette.",
+    title: "Landwirtschaft",
+    description:
+      "Kostenloser Bodenhilfsstoff „CarbonFerm“ mit düngenden Effekten, Speicherung von CO₂, Wasser und Nährstoffen, um die Transformation der Landwirtschaft hin zu Bio attraktiv zu machen.",
+  },
+  {
+    title: "Dezentrale Erneuerbare Energie",
+    description: "Günstige grundlastfähige Abwärme für 30 €/MWh und Strom.",
   },
 ];
-
-export const technology = {
-  heading: "Technologie",
-  // DRAFT - replace with the real process description.
-  paragraph:
-    "Unsere Verfahren verarbeiten Rest- und Biomasseströme in industriellem Maßstab zu " +
-    "stabilen, zertifizierbaren Produkten - von der Rohstoffannahme bis zur Qualitätssicherung " +
-    "in der Linie.",
-};
 
 export type Project = {
   title: string;
+  subtitle: string;
   description: string;
+  cta: string;
 };
 
-// DRAFT project placeholders - replace with real case studies once approved for publication.
+export const projectsSection = {
+  eyebrow: "Projekte",
+  heading: "Gut fürs Geschäft. Gut fürs Klima.",
+  intro:
+    "Bei Elphen entstehen regenerative Ökosysteme, von denen die Gesellschaft, Wirtschaft und die Natur gleichermaßen profitieren.",
+};
+
 export const projects: Project[] = [
   {
-    title: "Projekt A",
-    description: "[Kurzbeschreibung eines realen Referenzprojekts einfügen.]",
+    title: "Regenerative Landwirtschaft",
+    subtitle: "Biolebensmittel, die sich alle leisten können",
+    description:
+      "Mit XMTC (X Million Trees & Crops), Biokohle und CarbonFerm entstehen neuartige, hochproduktive Agroforstsysteme mit gleich mehreren Einnahmequellen für Investoren und Landwirte: Nutzholz, landwirtschaftliche Erträge und CO₂-Zertifikate, alles tokenisiert und transparent. Entstehende Erntereste und Restholz werden wiederum zum Rohstoff für CarbonFerm und damit für neues Wachstum. So entsteht ein Kreislauf, der Biolebensmittel günstiger macht.",
+    cta: "Mehr erfahren",
   },
   {
-    title: "Projekt B",
-    description: "[Kurzbeschreibung eines realen Referenzprojekts einfügen.]",
+    title: "EUSIB | European Sodium Ion Battery",
+    subtitle: "Die Zukunft der Energiespeicherung wächst nach.",
+    description:
+      "Natrium-Batterien made in Europe: Elphen macht Baumrinde zum Rohstoff für Europas Batterieindustrie. Damit ist das Potenzial längst nicht ausgeschöpft: Die Pyrolyse liefert auch die Prozessenergie für die Zellfertigung und die CO₂-negativen Compounds für die Kunststoffgehäuse der NIB-Zellen. Bei EUSIB kommt all das in dezentralen Fabrikkonzepten für Natrium-Ionen-Batterien zusammen. Elphen setzt dabei auf Spezialbatterien und den wachsenden Markt für stationäre Energiespeichersysteme (BESS). Ein potenzieller Standort mit bis zu 2 GWh/Jahr NIB existiert bereits mit der ehemaligen Batterie-Fabrik von S-Volt im saarländischen Heusweiler.",
+    cta: "Projekte ansehen",
   },
 ];
 
+export type Technology = {
+  title: string;
+  subtitle: string;
+  description: string;
+};
+
+export const technology = {
+  eyebrow: "Technologien",
+  heading: "Weltweit einzigartige Verfahren",
+  // Grammar fixed from Entwurf: "In die Entwicklung … basieren" → "Die Entwicklung … basiert".
+  paragraph:
+    "Die Entwicklung der Elphen-Technologien basiert auf Jahrzehnten praktischer Erfahrung in Chemie, Pyrolyse und industriellem Anlagenbau. So entstanden einzigartige Verfahrenstechniken: flexibel beim Biomasse-Input, robust im Dauerbetrieb, steuerbare Prozesse, effizient beim Output und wirtschaftlich bei CAPEX und OPEX.",
+  cta: "Technologien entdecken",
+  ctaHref: "#technologien",
+  items: [
+    {
+      title: "Pyrolyse",
+      subtitle: "Ein Rohstoff. Drei Grundprodukte. Eine überragende Bilanz.",
+      description:
+        "Aus holzigen Reststoffen entstehen Biokohle, Pyrolyseöl und Synthesegas zu annähernd gleichen Teilen. Verarbeitung von lediglich geschreddertem Altholz A1–A4 und anderen Holzresten, keine drehenden Teile für Dauerbetrieb, steuerbare Temperaturen und trockene Biokohle machen den entscheidenden Unterschied. Die benötigte thermische Energie entsteht direkt aus dem Prozess heraus, wovon 90 % als Überschuss für die Erzeugung von grundlastfähiger, kostenloser Wärme und Dampf sowie zur Stromerzeugung genutzt werden kann.",
+    },
+    {
+      title: "Fermentation",
+      subtitle: "Mikroorganismen sind die besten Chemiker.",
+      description:
+        "Mit einer eigens entwickelten Fermentationstechnologie verwertet Elphen pflanzliche und tierische Reststoffe. Das vermeidet große Mengen an Methan und CO₂, reduziert die Entsorgungskosten und führt zu günstigen, hochwertigen Produkten für die Landwirtschaft sowie Futtermittel für Katzen, Hunde und Fische. In Kombination mit Biokohlenstoff entstehen daraus die Produkte „CarbonFerm Soil“ und „CarbonFerm Animal“.",
+    },
+    {
+      title: "Purifikation",
+      subtitle: "100 % Kohlenstoff C-fix",
+      description:
+        "Durch die mechanische und biochemische Aufreinigung von holzigen Reststoffen wie Rinde produziert Elphen biogene Kohlenstoffe mit 100 % Kohlenstoffanteil für industrielle Anwendungen in Batterien und Superkondensatoren, Kunststoffen, Elektronik und Sensorik sowie den Hochleistungsmaterialien Graphenen und Grafiten.",
+    },
+  ] satisfies Technology[],
+};
+
+export const about = {
+  eyebrow: "Über Elphen",
+  heading: "Günstig. Gut. Grün.",
+  quote:
+    "„Bio muss billig werden für alle. Um das zu schaffen, suchten wir 2027 geeignete Technologien, Produkte und Ecosysteme … Aber wir fanden nichts, also haben wir es selbst gemacht.“",
+  paragraphs: [
+    "Elphen ist vor allem eines: Haltung, um den Problemlöser „Regenerativer Kapitalismus“ attraktiv zu machen. Also die Symbiose zwischen der überlebenswichtigen Erneuerung der Ökosysteme und einem marktbasierten Gemeinwohl.",
+    "Elphen ist ein außergewöhnliches Green-Tech-Unternehmen mit Verantwortung für die Gesellschaft und dem Anspruch, dass die Preisführerschaft durch grüne Produkte die fossilen Pendants verdrängt, das beste Marketing ist und von selbst die Nachfrage skaliert.",
+    "Dazu denkt Elphen nicht in Technologien, sondern von der grundsätzlichen Überlebensproblematik und den Märkten aus den damit verbundenen Szenarien, quasi von hinten ganz groß bis nach vorne ganz klein zum Individuum.",
+  ],
+  questionsHeading: "Leitfragen",
+  questions: [
+    "Wie kann die Selbstzerstörung der Zivilisation schnellstmöglich aufgehalten werden?",
+    "Wie kann es funktionieren, dass eine kapitalistische Wirtschaft der Natur mehr zurückgibt, als sie ihr entnommen hat?",
+    "Wie können die dafür notwendigen niedrigen Preise erreicht werden?",
+    "Wie müssen Produkte beschaffen sein und produziert werden, damit dies möglich ist?",
+    "Welche Abfälle und Reststoffe sind geeignet?",
+    "Welche Technologien und Verfahren mit niedrigen CAPEX und OPEX und industriellen Dimensionen braucht es dafür?",
+    "Was und wen braucht es dazu?",
+    "Wo überall kann dies am besten gestern auf dem Planeten umgesetzt werden?",
+  ],
+  founding:
+    "Elphen wurde gegründet von Menschen mit jahrzehntelanger Erfahrung und Fachexpertise, wissenschaftlicher Neugier und dem gemeinsamen Anspruch, wichtige Dinge zum Wohle aller besser zu machen. Denn was gut für die Umwelt ist, lohnt sich auch für die Wirtschaft und Gesellschaft.",
+  principlesHeading: "In der Praxis heißt das:",
+  principles: [
+    "Wachsen durch Teilen.",
+    "Die bessere Idee schlägt die gute.",
+    "Arbeiten im Netzwerk.",
+    "Entscheidungen selbst treffen.",
+    "Mit Mut machen, Fehler sind gut.",
+    "Freude am Tun.",
+    "Stolz ein Elph zu sein (m/w/d).",
+  ],
+  closing:
+    "Der Name Elphen steht für ein Ideal: gemeinsam mehr erreichen und wirtschaftlichen Erfolg zu Gunsten der Natur und der Menschen erzielen. Eine in die Zeit passende Lösung, die nicht aufzuhalten ist.",
+  cta: "Mehr über Elphen",
+  ctaHref: "#ueber",
+};
+
 export const contact = {
-  heading: "Aktie anfragen",
+  heading: "Elphen-Aktionär werden",
   nameLabel: "Name",
   emailLabel: "E-Mail-Adresse",
   messageLabel: "Nachricht",
@@ -111,11 +198,9 @@ export const contact = {
 
 export const footer = {
   companyName: "Elphen AG",
-  // DRAFT - replace with the real registered address.
+  // Confirm before publishing.
   addressLines: ["[Straße Nr.]", "[PLZ Ort]"],
-  // DRAFT - replace with a real monitored inbox before publishing.
   contactEmail: "info@elphen.ag",
-  // DRAFT - replace with the real phone number.
   phone: "[Telefonnummer]",
   links: [
     { label: "Impressum", href: "/impressum" },
@@ -128,7 +213,6 @@ export const impressum = {
   sections: [
     {
       heading: "Angaben gemäß § 5 TMG",
-      // DRAFT - every bracketed value must be confirmed before publishing.
       lines: [
         "Elphen AG",
         "[Straße Nr.]",
@@ -154,7 +238,7 @@ export const impressum = {
         "Die Europäische Kommission stellt eine Plattform zur Online-Streitbeilegung (OS) " +
           "bereit: https://ec.europa.eu/consumers/odr/. Wir sind zur Teilnahme an einem " +
           "Streitbeilegungsverfahren vor einer Verbraucherschlichtungsstelle [nicht/zur Teilnahme " +
-          "bereit] - Angabe vor Veröffentlichung prüfen.",
+          "bereit] – Angabe vor Veröffentlichung prüfen.",
       ],
     },
   ],
@@ -170,16 +254,16 @@ export const datenschutz = {
     {
       heading: "2. Erhebung und Verarbeitung personenbezogener Daten",
       lines: [
-        "[DRAFT - hier die tatsächlich erhobenen Daten beschreiben, z. B. Kontaktformular, " +
+        "[Noch zu bestätigen – hier die tatsächlich erhobenen Daten beschreiben, z. B. Kontaktformular, " +
           "Server-Logs, Cookies/Tracking-Tools. Dieser Platzhaltertext ersetzt keine " +
-          "rechtliche Prüfung durch einen Datenschutzbeauftragten.]",
+          "rechtliche Prüfung.]",
       ],
     },
     {
       heading: "3. Ihre Rechte",
       lines: [
         "Sie haben das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der " +
-          "Verarbeitung, Datenübertragbarkeit und Widerspruch gemäß Art. 15-21 DSGVO. Wenden " +
+          "Verarbeitung, Datenübertragbarkeit und Widerspruch gemäß Art. 15–21 DSGVO. Wenden " +
           "Sie sich dazu an info@elphen.ag.",
       ],
     },
