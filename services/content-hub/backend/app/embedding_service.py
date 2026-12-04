@@ -28,18 +28,12 @@ from .certificates import compute_certificate_status
 from .config import Settings, get_settings
 from .database import Article, Certificate, ContentEmbedding, FileAsset
 from .schemas import SearchResult
+from .search_service import _clean_text
 
 logger = logging.getLogger(__name__)
 
-HTML_TAG_RE_REPLACEMENT = " "
 _MIN_SIMILARITY = 0.72  # below this, a "semantic" match is more likely noise than signal
 _MAX_EMBED_CHARS = 8000
-
-
-def _clean_text(text: str) -> str:
-    import re
-
-    return " ".join(re.sub(r"<[^>]+>", HTML_TAG_RE_REPLACEMENT, text or "").split())
 
 
 def _embedding_model_name(settings: Settings) -> str:

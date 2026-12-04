@@ -373,7 +373,10 @@
     "askLoading": "Ask elphen is analyzing your content…",
     "answerTitle": "Answer from Ask elphen",
     "sourcesTitle": "Sources from the platform",
-    "followUp": "Follow-up questions",
+    "sourcesCount": "{{count}} matches",
+    "showMoreSources": "Show {{count}} more sources",
+    "askEmptyHint": "Ask a question — Ask elphen answers briefly and lists the relevant sources below.",
+    "followUp": "Ask next",
     "aiBadge": "AI answer",
     "keywordBadge": "Text search",
     "expandedQuery": "Search terms",
@@ -391,6 +394,7 @@
     },
     "reindex": {
       "title": "Search index",
+      "summary": "IT only — refresh embeddings",
       "hint": "Refresh semantic-search embeddings for existing content — e.g. after first enabling AI, or after switching embedding models. New and edited content is embedded automatically.",
       "action": "Update search index",
       "result": "Indexed {{article}} articles, {{certificate}} certificates, {{file}} files ({{failed}} failed)."
