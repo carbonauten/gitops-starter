@@ -98,8 +98,8 @@ export const projectsSection = {
 
 export const projects: Project[] = [
   {
-    title: "Regenerative Landwirtschaft",
-    subtitle: "Biolebensmittel, die sich alle leisten können",
+    title: "XMTC",
+    subtitle: "Regenerative Landwirtschaft — Biolebensmittel, die sich alle leisten können",
     description:
       "Mit XMTC (X Million Trees & Crops), Biokohle und CarbonFerm entstehen neuartige, hochproduktive Agroforstsysteme mit gleich mehreren Einnahmequellen für Investoren und Landwirte: Nutzholz, landwirtschaftliche Erträge und CO₂-Zertifikate, alles tokenisiert und transparent. Entstehende Erntereste und Restholz werden wiederum zum Rohstoff für CarbonFerm und damit für neues Wachstum. So entsteht ein Kreislauf, der Biolebensmittel günstiger macht.",
     cta: "Mehr erfahren",
