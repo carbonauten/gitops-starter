@@ -125,8 +125,16 @@ Die zentrale Suche funktioniert auch ohne KI (Textsuche + Zusammenfassung). Für
 | `XAI_API_KEY` | xai-… |
 | `XAI_MODEL` | `grok-3-mini` (optional) |
 | `ASK_DEFAULT_MODEL` | `gpt` oder `grok` (Default `gpt`) |
+| `ASK_WEB_SEARCH_ENABLED` | `true` (Default) — wenn Plattform leer ist, sucht Ask auch im Internet |
+| `OPENAI_ADMIN_API_KEY` | optional, Admin-Key für Kosten-API |
+| `OPENAI_MONTHLY_BUDGET_USD` | z. B. `50` — ab Schwellwert Warnung in der Suche (IT-Master) |
+| `OPENAI_CREDIT_ALERT_THRESHOLD` | `0.8` (80 % des Budgets, Default) |
 
 Sind GPT und Grok konfiguriert, erscheint unter Ask elphen ein kleines **Modell**-Dropdown (nicht als eigener Tab).
+
+**Internet-Suche:** Findet Ask keine Plattform-Quellen, holt es Web-Snippets und lässt GPT/Grok antworten (Badge „Internet“ + Webquellen-Links). Provider-eigene Suche (OpenAI Responses `web_search` / Grok `search_parameters`) wird bevorzugt, falls der Key das unterstützt.
+
+**ChatGPT-Credits-Alert:** Bei Quota-/Billing-Fehlern von OpenAI erscheint für IT-Master ein Warnbanner. Zusätzlich kann mit Admin-Key + `OPENAI_MONTHLY_BUDGET_USD` proaktiv vor knappem Budget gewarnt werden (OpenAI liefert keinen Restguthaben-Endpunkt für normale Project-Keys).
 
 `/api/health` → `"ai_search_configured": true` wenn gesetzt.
 

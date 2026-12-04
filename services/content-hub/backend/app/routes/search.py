@@ -6,11 +6,13 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..audit_service import log_audit
+from ..ai_credit_service import get_ai_credit_alerts
 from ..ai_service import (
     ai_configured,
     available_ask_models,
     expand_search_query,
     generate_search_answer,
+    generate_web_answer,
     resolve_ask_model,
     suggest_follow_up_queries,
 )
@@ -153,7 +155,8 @@ async def ask_search(
         search_query = "certificates"
 
     answer = ""
-    if ai_configured():
+    web_citations: list[dict] = []
+    if ai_configured() and results:
         enriched = enrich_context_for_ask(db, results)
         ai_answer = generate_search_answer(
             payload.question,
@@ -166,8 +169,20 @@ async def ask_search(
             answer = ai_answer
             mode = "ai"
 
+    empty_platform = not results
+    if not answer and not empty_platform:
+        answer = build_keyword_answer(payload.question, results, language=language)
+
+    # No (or weak) platform hit → search the public web with GPT/Grok.
+    if (empty_platform or not answer) and ai_configured():
+        web = generate_web_answer(payload.question, language=language, model=ask_model)
+        if web and web.get("answer"):
+            answer = str(web["answer"])
+            web_citations = list(web.get("citations") or [])
+            mode = "web"
+
     if not answer:
-        answer = build_keyword_answer(payload.question, results, language=language) or no_source_answer(language)
+        answer = no_source_answer(language)
 
     suggestions = suggest_follow_up_queries(payload.question, results, language=language)
     if not suggestions:
@@ -185,6 +200,8 @@ async def ask_search(
         "assistant_name": "Ask elphen",
         "model": ask_model,
         "available_models": available_ask_models(),
+        "web_citations": web_citations,
+        "ai_credit_alerts": get_ai_credit_alerts(),
     }
 
 
@@ -200,6 +217,8 @@ def search_suggestions(
         "assistant_name": "Ask elphen",
         "available_models": available_ask_models(),
         "default_model": resolve_ask_model(None),
+        "web_search_enabled": get_settings().ask_web_search_enabled,
+        "ai_credit_alerts": get_ai_credit_alerts(),
     }
 
 

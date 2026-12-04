@@ -200,8 +200,19 @@ def chat_completion_raw(
 
         with httpx.Client(timeout=timeout) as client:
             response = client.post(url, headers=headers, json=body)
-            response.raise_for_status()
+            if response.status_code >= 400:
+                try:
+                    err_payload = response.json()
+                except Exception:  # noqa: BLE001
+                    err_payload = {"error": {"message": response.text[:300]}}
+                from .ai_credit_service import note_provider_error
+
+                note_provider_error(provider, status_code=response.status_code, payload=err_payload)
+                response.raise_for_status()
             payload = response.json()
+        from .ai_credit_service import clear_provider_alert
+
+        clear_provider_alert(provider)
         choices = payload.get("choices") or []
         if not choices:
             return None
@@ -222,6 +233,7 @@ def chat_completion_raw(
             "tool_calls": normalized_calls,
             "raw_message": message,
             "provider": provider,
+            "citations": payload.get("citations") or [],
         }
     except Exception:  # noqa: BLE001
         logger.exception("AI chat completion failed (provider=%s)", provider)
@@ -295,6 +307,177 @@ def generate_search_answer(
         model=model,
         timeout=25.0,
     )
+
+
+def _try_provider_native_web_answer(
+    question: str,
+    *,
+    language: str,
+    model: str | None,
+) -> dict[str, Any] | None:
+    """Best-effort provider search (Grok live search / OpenAI search options)."""
+    settings = get_settings()
+    provider = resolve_ask_model(model, settings)
+    if not provider:
+        return None
+    lang_name = LANG_NAMES.get(language, language)
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are Ask elphen. Search the public web when needed and answer clearly. "
+                f"Respond in {lang_name}. Be concise (max 8 sentences). Cite sources with URLs when possible."
+            ),
+        },
+        {"role": "user", "content": question.strip()},
+    ]
+
+    try:
+        if provider == "grok" and settings.xai_api_key.strip():
+            url = "https://api.x.ai/v1/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {settings.xai_api_key.strip()}",
+                "Content-Type": "application/json",
+            }
+            body: dict[str, Any] = {
+                "model": settings.xai_model.strip() or "grok-3-mini",
+                "messages": messages,
+                "temperature": 0.2,
+                "max_tokens": 700,
+                "search_parameters": {
+                    "mode": "on",
+                    "return_citations": True,
+                    "sources": [{"type": "web"}, {"type": "news"}],
+                },
+            }
+            with httpx.Client(timeout=35.0) as client:
+                response = client.post(url, headers=headers, json=body)
+                if response.status_code >= 400:
+                    from .ai_credit_service import note_provider_error
+
+                    try:
+                        err_payload = response.json()
+                    except Exception:  # noqa: BLE001
+                        err_payload = {"error": {"message": response.text[:300]}}
+                    note_provider_error("grok", status_code=response.status_code, payload=err_payload)
+                    return None
+                payload = response.json()
+            choice = (payload.get("choices") or [{}])[0]
+            content = ((choice.get("message") or {}).get("content") or "").strip()
+            if not content:
+                return None
+            citations = [
+                {"title": "", "url": str(item), "snippet": ""}
+                for item in (payload.get("citations") or [])
+                if item
+            ]
+            return {"answer": content, "citations": citations, "provider": "grok"}
+
+        if provider == "gpt" and settings.openai_api_key.strip() and not (
+            settings.azure_openai_endpoint.strip() and settings.azure_openai_api_key.strip()
+        ):
+            # Responses API with hosted web_search tool (works with current OpenAI keys when enabled).
+            url = "https://api.openai.com/v1/responses"
+            headers = {
+                "Authorization": f"Bearer {settings.openai_api_key.strip()}",
+                "Content-Type": "application/json",
+            }
+            body = {
+                "model": settings.openai_model.strip() or "gpt-4o-mini",
+                "tools": [{"type": "web_search"}],
+                "input": (
+                    f"Answer in {lang_name}. Be concise (max 8 sentences) and cite sources.\n\n"
+                    f"Question: {question.strip()}"
+                ),
+            }
+            with httpx.Client(timeout=40.0) as client:
+                response = client.post(url, headers=headers, json=body)
+                if response.status_code >= 400:
+                    from .ai_credit_service import note_provider_error
+
+                    try:
+                        err_payload = response.json()
+                    except Exception:  # noqa: BLE001
+                        err_payload = {"error": {"message": response.text[:300]}}
+                    note_provider_error("gpt", status_code=response.status_code, payload=err_payload)
+                    return None
+                payload = response.json()
+            text_parts: list[str] = []
+            citations: list[dict[str, str]] = []
+            for item in payload.get("output") or []:
+                if item.get("type") == "message":
+                    for part in item.get("content") or []:
+                        if part.get("type") in {"output_text", "text"} and part.get("text"):
+                            text_parts.append(str(part["text"]))
+                        for annotation in part.get("annotations") or []:
+                            if annotation.get("type") == "url_citation" and annotation.get("url"):
+                                citations.append(
+                                    {
+                                        "title": str(annotation.get("title") or ""),
+                                        "url": str(annotation.get("url")),
+                                        "snippet": "",
+                                    }
+                                )
+            content = "\n".join(text_parts).strip() or str(payload.get("output_text") or "").strip()
+            if not content:
+                return None
+            from .ai_credit_service import clear_provider_alert
+
+            clear_provider_alert("gpt")
+            return {"answer": content, "citations": citations, "provider": "gpt"}
+    except Exception:  # noqa: BLE001
+        logger.exception("Provider-native web answer failed (model=%s)", model)
+    return None
+
+
+def generate_web_answer(
+    question: str,
+    *,
+    language: str = "de",
+    model: str | None = None,
+) -> dict[str, Any] | None:
+    """Answer from the public web via provider search and/or retrieved snippets + GPT/Grok."""
+    settings = get_settings()
+    if not settings.ask_web_search_enabled:
+        return None
+    if not ai_configured(settings):
+        return None
+
+    native = _try_provider_native_web_answer(question, language=language, model=model)
+    if native and native.get("answer"):
+        return native
+
+    from .web_search_service import format_web_context, search_public_web, web_hits_as_dicts
+
+    hits = search_public_web(question, limit=6)
+    if not hits:
+        return None
+
+    lang_name = LANG_NAMES.get(language, language)
+    context = format_web_context(hits)
+    system = (
+        "You are Ask elphen. The company knowledge base had no matching sources, "
+        "so you answer using the provided public web search snippets. "
+        "Do not invent URLs. If snippets are weak, say what is uncertain. "
+        f"Respond in {lang_name}. Be concise (max 8 sentences). "
+        "Reference snippet numbers like [1] when relevant."
+    )
+    content = _chat_completion(
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": f"Question: {question.strip()}\n\nWeb snippets:\n{context}"},
+        ],
+        max_tokens=650,
+        model=model,
+        timeout=30.0,
+    )
+    if not content:
+        return None
+    return {
+        "answer": content,
+        "citations": web_hits_as_dicts(hits),
+        "provider": resolve_ask_model(model, settings),
+    }
 
 
 def translate_article(

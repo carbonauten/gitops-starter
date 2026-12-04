@@ -5,6 +5,7 @@ import {
   askSearch,
   fetchSearchSuggestions,
   searchContent,
+  type AiCreditAlert,
   type AskModel,
   type SearchAskResponse,
   type SearchResponse,
@@ -17,6 +18,8 @@ export function useSearchSuggestions() {
   const [embeddingsAvailable, setEmbeddingsAvailable] = useState(false);
   const [availableModels, setAvailableModels] = useState<AskModel[]>([]);
   const [defaultModel, setDefaultModel] = useState<AskModel | null>(null);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [aiCreditAlerts, setAiCreditAlerts] = useState<AiCreditAlert[]>([]);
 
   useEffect(() => {
     void (async () => {
@@ -27,13 +30,24 @@ export function useSearchSuggestions() {
         setEmbeddingsAvailable(Boolean(payload.embeddings_available));
         setAvailableModels(payload.available_models ?? []);
         setDefaultModel(payload.default_model ?? null);
+        setWebSearchEnabled(Boolean(payload.web_search_enabled));
+        setAiCreditAlerts(payload.ai_credit_alerts ?? []);
       } catch {
         setSuggestions([]);
       }
     })();
   }, []);
 
-  return { suggestions, aiAvailable, embeddingsAvailable, availableModels, defaultModel };
+  return {
+    suggestions,
+    aiAvailable,
+    embeddingsAvailable,
+    availableModels,
+    defaultModel,
+    webSearchEnabled,
+    aiCreditAlerts,
+    setAiCreditAlerts,
+  };
 }
 
 export function useDebouncedSearch(delayMs = 300) {

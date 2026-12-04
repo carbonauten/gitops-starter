@@ -155,5 +155,59 @@ def test_search_ask_returns_clear_message_without_sources(auth_client):
     assert response.status_code == 200
     payload = response.json()
     assert payload["answer"]
+    # Without AI keys in tests, web fallback is unavailable → clear no-source copy.
     assert "keine passenden Quellen" in payload["answer"]
     assert payload["results"] == []
+    assert payload.get("web_citations") == []
+    assert "ai_credit_alerts" in payload
+
+
+def test_ai_credit_alert_recorded_for_openai_quota(monkeypatch):
+    from app import ai_credit_service
+
+    ai_credit_service._last_alerts.clear()
+    ai_credit_service.note_provider_error(
+        "gpt",
+        status_code=429,
+        payload={"error": {"code": "insufficient_quota", "message": "You exceeded your current quota"}},
+    )
+    alerts = ai_credit_service.get_ai_credit_alerts()
+    assert any(item["provider"] == "gpt" and item["level"] == "critical" for item in alerts)
+    ai_credit_service._last_alerts.clear()
+
+
+def test_generate_web_answer_uses_public_snippets(monkeypatch):
+    from app import ai_service
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("ASK_WEB_SEARCH_ENABLED", "true")
+    get_settings.cache_clear()
+
+    monkeypatch.setattr(
+        ai_service,
+        "_try_provider_native_web_answer",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "app.web_search_service.search_public_web",
+        lambda query, limit=6: [
+            {
+                "title": "Renewable energy",
+                "url": "https://example.com/re",
+                "snippet": "Solar and wind power reduce emissions.",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        ai_service,
+        "_chat_completion",
+        lambda *args, **kwargs: "Erneuerbare Energien sind z. B. Sonne und Wind [1].",
+    )
+
+    result = ai_service.generate_web_answer("erkläre mir erneuerbare energien", language="de", model="gpt")
+    assert result is not None
+    assert "Erneuerbare" in result["answer"]
+    assert result["citations"][0]["url"] == "https://example.com/re"
+    get_settings.cache_clear()
