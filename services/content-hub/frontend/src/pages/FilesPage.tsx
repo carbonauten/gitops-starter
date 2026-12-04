@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -308,6 +309,13 @@ export function FilesPage() {
         </div>
       ) : null}
       {source === "platform" && !isItMaster ? <p className="muted">{t("files.masterOnlyHint")}</p> : null}
+      {source === "platform" ? (
+        <p className="muted">
+          <Link to="/libreoffice">{t("nav.libreoffice")}</Link>
+          {" · "}
+          {t("files.libreOfficeHint")}
+        </p>
+      ) : null}
       {notice ? <p className="success-text" role="status">{notice}</p> : null}
 
       <div className="file-browser">
@@ -409,7 +417,7 @@ export function FilesPage() {
                           className="primary-button"
                           onClick={() => void openOffice(file)}
                         >
-                          {t("files.openOffice")}
+                          {source === "platform" ? t("files.openLibreOffice") : t("files.openOffice")}
                         </button>
                       ) : null}
                       {source === "platform" && isPdfFile(file) ? (

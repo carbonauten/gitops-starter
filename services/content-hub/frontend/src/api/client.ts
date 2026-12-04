@@ -1230,7 +1230,55 @@ export type OfficeSession = {
   mock?: boolean;
   expires_at?: string | null;
   preview_url?: string;
+  engine?: "collabora" | "office_online" | string | null;
 };
+
+export type LibreOfficeDownload = {
+  id: string;
+  platform: string;
+  arch: string;
+  label: string;
+  filename: string;
+  url: string;
+  kind: "installer" | "portal" | string;
+};
+
+export type LibreOfficeInfo = {
+  online_editing_available: boolean;
+  collabora_configured: boolean;
+  engine?: string | null;
+  download_version: string;
+  downloads: LibreOfficeDownload[];
+  apps: Array<{ id: string; name: string; extension: string; mime: string }>;
+};
+
+export async function fetchLibreOfficeInfo(): Promise<LibreOfficeInfo> {
+  return request<LibreOfficeInfo>("/api/libreoffice");
+}
+
+export async function createLibreOfficeDocument(payload: {
+  kind: "writer" | "calc" | "impress";
+  title?: string;
+  folder?: string;
+  folder_id?: string | null;
+  open_editor?: boolean;
+}): Promise<{
+  file: {
+    id: string;
+    original_name: string;
+    content_type: string;
+    size_bytes: number;
+    folder?: string;
+    folder_id?: string | null;
+  };
+  session: OfficeSession | null;
+  online_editing_available: boolean;
+}> {
+  return request("/api/libreoffice/documents", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
 
 export async function fetchOfficeSession(
   source: FileSource["id"],

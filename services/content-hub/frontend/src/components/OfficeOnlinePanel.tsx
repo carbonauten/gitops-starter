@@ -29,12 +29,16 @@ export function OfficeOnlinePanel({ session, loading = false, error = "", onClos
 
   if (!session && !loading && !error) return null;
 
+  const isLibreOffice = session?.engine === "collabora";
+  const panelTitle = isLibreOffice ? t("files.libreOfficeTitle") : t("files.officeTitle");
+  const editLabel = isLibreOffice ? t("files.libreOfficeEdit") : t("files.officeEdit");
+
   return (
-    <div className="office-panel-backdrop" role="dialog" aria-modal="true" aria-label={t("files.officeTitle")}>
+    <div className="office-panel-backdrop" role="dialog" aria-modal="true" aria-label={panelTitle}>
       <div className="office-panel">
         <header className="office-panel-header">
           <div>
-            <p className="eyebrow">{t("files.officeTitle")}</p>
+            <p className="eyebrow">{panelTitle}</p>
             <h2>{session?.name || t("files.officeLoading")}</h2>
           </div>
           <div className="office-panel-actions">
@@ -45,7 +49,7 @@ export function OfficeOnlinePanel({ session, loading = false, error = "", onClos
                 target="_blank"
                 rel="noreferrer"
               >
-                {t("files.officeEdit")}
+                {editLabel}
               </a>
             ) : null}
             {session?.edit_url && !session.can_edit ? (
@@ -73,6 +77,7 @@ export function OfficeOnlinePanel({ session, loading = false, error = "", onClos
             {!session.can_edit && session.source === "platform" ? (
               <p className="muted">{t("files.officePlatformHint")}</p>
             ) : null}
+            {isLibreOffice ? <p className="muted">{t("files.libreOfficeHint")}</p> : null}
             {session.embed_url && !iframeFailed ? (
               <iframe
                 className="office-panel-frame"
