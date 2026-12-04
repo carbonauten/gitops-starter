@@ -1262,13 +1262,14 @@ export async function askSearch(
   type?: SearchResultType,
   model?: AskModel,
 ): Promise<SearchAskResponse> {
+  // Expand + answer can take a while; keep above the backend provider timeouts.
   return request<SearchAskResponse>(
     "/api/search/ask",
     {
       method: "POST",
       body: JSON.stringify({ question, language, type: type || null, model: model || null }),
     },
-    45000,
+    70000,
   );
 }
 

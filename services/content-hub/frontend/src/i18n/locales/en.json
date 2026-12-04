@@ -371,6 +371,7 @@
     "askPlaceholder": "e.g. Which certificates expire this quarter?",
     "askSubmit": "Get answer",
     "askLoading": "Ask elphen is analyzing your content…",
+    "askEnterHint": "Enter sends the question · Shift+Enter for a new line",
     "answerTitle": "Answer from Ask elphen",
     "sourcesTitle": "Sources from the platform",
     "sourcesCount": "{{count}} matches",

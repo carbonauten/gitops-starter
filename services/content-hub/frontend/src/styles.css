@@ -2069,8 +2069,32 @@ a {
     rgba(var(--surface-rgb), 0.92);
 }
 
+.search-page-hero-compact {
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 1.1rem 1.25rem;
+}
+
+.search-page-hero-compact h1 {
+  font-size: 1.45rem;
+}
+
+.search-page-hero-compact .muted {
+  display: none;
+}
+
 .search-page-hero h1 {
   margin: 0;
+}
+
+.search-ask-enter-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.82rem;
+}
+
+.search-ask-inline-status,
+.search-ask-inline-error {
+  margin-top: 0.75rem;
 }
 
 .search-mode-tabs {
