@@ -97,9 +97,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
 // Public elphen marketing homepage for anonymous visitors; signed-in users still
 // land on the dashboard at the same "/" path, same as before this route existed.
+// Gated behind marketingSiteEnabled (off by default, see config.py) - its copy
+// is still draft/unreviewed content per the PR that introduced it.
 function RootRoute() {
   const { t } = useTranslation();
-  const { user, loading } = useAuth();
+  const { user, loading, marketingSiteEnabled } = useAuth();
 
   if (loading) {
     return (
@@ -110,7 +112,7 @@ function RootRoute() {
   }
 
   if (!user) {
-    return <MarketingHomePage />;
+    return marketingSiteEnabled ? <MarketingHomePage /> : <Navigate to="/login" replace />;
   }
 
   return (
@@ -120,13 +122,29 @@ function RootRoute() {
   );
 }
 
+// Same gate as RootRoute - these pages are only part of the (currently
+// disabled) marketing site, not the internal platform's own legal pages.
+function MarketingLegalRoute({ variant }: { variant: "impressum" | "datenschutz" }) {
+  const { loading, marketingSiteEnabled } = useAuth();
+
+  if (loading) {
+    return null;
+  }
+
+  if (!marketingSiteEnabled) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return <LegalPage variant={variant} />;
+}
+
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/invite/:token" element={<AcceptInvitePage />} />
-      <Route path="/impressum" element={<LegalPage variant="impressum" />} />
-      <Route path="/datenschutz" element={<LegalPage variant="datenschutz" />} />
+      <Route path="/impressum" element={<MarketingLegalRoute variant="impressum" />} />
+      <Route path="/datenschutz" element={<MarketingLegalRoute variant="datenschutz" />} />
       <Route path="/" element={<RootRoute />} />
       <Route
         path="/search"

@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     session_secret: str = "dev-only-change-in-production"
     session_max_age: int = 60 * 60 * 24 * 7
 
+    # Public elphen marketing homepage (unauthenticated "/", "/impressum",
+    # "/datenschutz") - defaults OFF. Its own copy is still draft/unreviewed
+    # content per its original PR description ("must not be publicly linked
+    # anywhere until legally reviewed"), so it must stay opt-in until someone
+    # deliberately flips this on, not live-by-default.
+    marketing_site_enabled: bool = False
+
     azure_tenant_id: str = ""
     azure_client_id: str = ""
     azure_client_secret: str = ""

@@ -43,6 +43,7 @@ def health() -> dict:
         "shop_brand_name": settings.shop_brand_name,
         "sso_redirect_uri": settings.effective_redirect_uri if settings.entra_configured else None,
         "supported_languages": list(settings.supported_languages),
+        "marketing_site_enabled": settings.marketing_site_enabled,
     }
 
 
