@@ -59,6 +59,38 @@ def read_file_asset_bytes(file_asset: FileAsset) -> bytes:
     return read_upload(file_asset.storage_path)
 
 
+async def _request(
+    method: str,
+    path: str,
+    *,
+    timeout: float,
+    error_detail: str,
+    ok_statuses: tuple[int, ...] = (200,),
+    **kwargs: Any,
+) -> httpx.Response:
+    """Shared Documenso v2 API call: config check, request, status validation.
+
+    Raises HTTPException(400) if Documenso isn't configured, or (502) if the
+    response status isn't one of `ok_statuses`. Callers handle the envelope-
+    specific response body themselves.
+    """
+    base = _documenso_base_url()
+    if not base:
+        raise HTTPException(status_code=400, detail="documenso_not_configured")
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.request(
+            method,
+            f"{base}{DOCUMENSO_API_PREFIX}{path}",
+            headers=_headers(),
+            **kwargs,
+        )
+        if response.status_code not in ok_statuses:
+            logger.warning("Documenso %s %s failed: %s", method, path, response.text)
+            raise HTTPException(status_code=502, detail=error_detail)
+        return response
+
+
 async def create_envelope(
     *,
     pdf_bytes: bytes,
@@ -70,10 +102,6 @@ async def create_envelope(
     """POST /api/v2/envelope/create - multipart: a `payload` JSON part
     describing the envelope/recipients, plus the PDF itself. Returns the
     created envelope, e.g. {"id": "envelope_..."}."""
-    base = _documenso_base_url()
-    if not base:
-        raise HTTPException(status_code=400, detail="documenso_not_configured")
-
     payload = {
         "type": "DOCUMENT",
         "title": title,
@@ -100,55 +128,43 @@ async def create_envelope(
         ],
     }
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.post(
-            f"{base}{DOCUMENSO_API_PREFIX}/envelope/create",
-            headers=_headers(),
-            data={"payload": json.dumps(payload)},
-            files={"files": (filename, pdf_bytes, "application/pdf")},
-        )
-        if response.status_code not in (200, 201):
-            logger.warning("Documenso envelope create failed: %s", response.text)
-            raise HTTPException(status_code=502, detail="documenso_create_failed")
-        return response.json()
+    response = await _request(
+        "POST",
+        "/envelope/create",
+        timeout=30.0,
+        ok_statuses=(200, 201),
+        error_detail="documenso_create_failed",
+        data={"payload": json.dumps(payload)},
+        files={"files": (filename, pdf_bytes, "application/pdf")},
+    )
+    return response.json()
 
 
 async def distribute_envelope(envelope_id: str) -> dict[str, Any]:
     """POST /api/v2/envelope/distribute - sends the envelope out and returns
     per-recipient signing tokens/URLs, e.g. {"recipients": [{"token": "...",
     "signingUrl": "..."}]}."""
-    base = _documenso_base_url()
-    if not base:
-        raise HTTPException(status_code=400, detail="documenso_not_configured")
-
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.post(
-            f"{base}{DOCUMENSO_API_PREFIX}/envelope/distribute",
-            headers=_headers(),
-            json={"envelopeId": envelope_id},
-        )
-        if response.status_code not in (200, 201):
-            logger.warning("Documenso envelope distribute failed: %s", response.text)
-            raise HTTPException(status_code=502, detail="documenso_distribute_failed")
-        return response.json()
+    response = await _request(
+        "POST",
+        "/envelope/distribute",
+        timeout=30.0,
+        ok_statuses=(200, 201),
+        error_detail="documenso_distribute_failed",
+        json={"envelopeId": envelope_id},
+    )
+    return response.json()
 
 
 async def get_envelope_status(envelope_id: str) -> dict[str, Any]:
     """GET /api/v2/envelope/{id} - the envelope's current status plus its
     envelopeItems (needed by download_signed_pdf below)."""
-    base = _documenso_base_url()
-    if not base:
-        raise HTTPException(status_code=400, detail="documenso_not_configured")
-
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        response = await client.get(
-            f"{base}{DOCUMENSO_API_PREFIX}/envelope/{envelope_id}",
-            headers=_headers(),
-        )
-        if response.status_code != 200:
-            logger.warning("Documenso envelope status fetch failed: %s", response.text)
-            raise HTTPException(status_code=502, detail="documenso_status_failed")
-        return response.json()
+    response = await _request(
+        "GET",
+        f"/envelope/{envelope_id}",
+        timeout=20.0,
+        error_detail="documenso_status_failed",
+    )
+    return response.json()
 
 
 async def download_signed_pdf(envelope_id: str) -> bytes:
@@ -164,10 +180,6 @@ async def download_signed_pdf(envelope_id: str) -> bytes:
     to fetch separately. MUST be checked against a real deployed instance
     before relying on this in production.
     """
-    base = _documenso_base_url()
-    if not base:
-        raise HTTPException(status_code=400, detail="documenso_not_configured")
-
     status = await get_envelope_status(envelope_id)
     envelope_items = status.get("envelopeItems") or []
     if not envelope_items:
@@ -176,27 +188,26 @@ async def download_signed_pdf(envelope_id: str) -> bytes:
     if not item_id:
         raise HTTPException(status_code=502, detail="documenso_no_envelope_item_id")
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(
-            f"{base}{DOCUMENSO_API_PREFIX}/envelope/item/{item_id}/download",
-            headers=_headers(),
-        )
-        if response.status_code != 200:
-            logger.warning("Documenso signed PDF download failed: %s", response.text)
-            raise HTTPException(status_code=502, detail="documenso_download_failed")
+    response = await _request(
+        "GET",
+        f"/envelope/item/{item_id}/download",
+        timeout=30.0,
+        error_detail="documenso_download_failed",
+    )
 
-        content_type = response.headers.get("content-type", "")
-        if "application/json" in content_type:
-            body = response.json()
-            download_url = body.get("url") or body.get("downloadUrl")
-            if not download_url:
-                raise HTTPException(status_code=502, detail="documenso_download_url_missing")
+    content_type = response.headers.get("content-type", "")
+    if "application/json" in content_type:
+        body = response.json()
+        download_url = body.get("url") or body.get("downloadUrl")
+        if not download_url:
+            raise HTTPException(status_code=502, detail="documenso_download_url_missing")
+        async with httpx.AsyncClient(timeout=30.0) as client:
             file_response = await client.get(download_url)
             if file_response.status_code != 200:
                 raise HTTPException(status_code=502, detail="documenso_download_failed")
             return file_response.content
 
-        return response.content
+    return response.content
 
 
 def signed_file_name(original_name: str) -> str:

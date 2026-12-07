@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import logging
 from datetime import datetime, timezone
 from typing import Any
@@ -145,7 +146,7 @@ async def documenso_webhook(
     if not expected_secret:
         raise HTTPException(status_code=400, detail="documenso_webhook_not_configured")
     provided_secret = request.headers.get("X-Documenso-Secret", "")
-    if provided_secret != expected_secret:
+    if not hmac.compare_digest(provided_secret, expected_secret):
         raise HTTPException(status_code=401, detail="unauthorized")
 
     body = await request.json()
