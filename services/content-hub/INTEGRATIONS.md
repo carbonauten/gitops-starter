@@ -20,8 +20,8 @@ Auf **Veröffentlichen → Kanal-Konfiguration** (IT-Master) können Microsoft 3
 
 1. [Entra Admin Center](https://entra.microsoft.com) → **App registrations** → bestehende App (oder neue)
 2. **Authentication** → Redirect URIs hinzufügen:
-   - `https://app.carbonauten.com/api/integrations/microsoft/callback`
-   - `https://app.carbonauten.com/api/integrations/outlook/callback`
+   - `https://app.elphen.ag/api/integrations/microsoft/callback`
+   - `https://app.elphen.ag/api/integrations/outlook/callback`
 3. **API permissions** → Microsoft Graph → **Delegated**:
    - `User.Read`
    - `Team.ReadBasic.All`
@@ -78,7 +78,7 @@ OAuth-Callback leitet nach `/mail?outlook=success|error`.
 1. Application-Berechtigungen wie oben setzen und **Admin Consent** erteilen
 2. In der App: **Administration → M365-Verwaltung**
 3. Benutzer anlegen, Sign-in sperren, Passwort zurücksetzen
-4. Oder Ask Carbonauten (mit KI-Function-Calling): „Welche M365 Benutzer gibt es?“, „Sperre user@carbonauten.com“, „Weise anna@… Business Premium zu“
+4. Oder Ask elphen (mit KI-Function-Calling): „Welche M365 Benutzer gibt es?“, „Sperre user@carbonauten.com“, „Weise anna@… Business Premium zu“
    - Ohne KI-Key: Regex-Fallback für die gängigen Befehle
    - Mit `AZURE_OPENAI_*` / `OPENAI_API_KEY`: natürliche Formulierungen über Tools (Liste, Anlegen, Sperren, Passwort, Lizenzen)
 
@@ -93,7 +93,7 @@ Optional: `M365_DIRECTORY_MOCK_MODE=true` zeigt ein Beispielverzeichnis statt Gr
 1. [notion.so/my-integrations](https://www.notion.so/my-integrations) → **New integration**
 2. Typ: **Public** (für OAuth)
 3. Redirect URI:
-   - `https://app.carbonauten.com/api/integrations/notion/callback`
+   - `https://app.elphen.ag/api/integrations/notion/callback`
 4. Capabilities: **Read content**, **Insert content**, **Update content**
 
 ### Railway Variablen

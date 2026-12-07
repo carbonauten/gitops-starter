@@ -1,4 +1,4 @@
-"""Public-web reputation crawler for carbonauten GmbH / FuckCo2.
+"""Public-web reputation crawler for Elphen AG / FuckCo2.
 
 Searches public DuckDuckGo HTML and Google News RSS (DE / US / 中文 / HK),
 including LinkedIn ``site:`` queries. China coverage (Chibi / 赤壁) is taken
@@ -36,7 +36,7 @@ from .database import ReputationCrawlRun, ReputationMention
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "CarbonautenReputationBot/1.0 (+https://app.carbonauten.com; reputation-monitor)"
+USER_AGENT = "ElphenReputationBot/1.0 (+https://app.elphen.ag; reputation-monitor)"
 DDG_HTML = "https://html.duckduckgo.com/html/"
 NEWS_RSS = "https://news.google.com/rss/search"
 

@@ -250,7 +250,7 @@ def test_reputation_crawl_and_deletion_request(auth_client, monkeypatch):
         )
         assert created.status_code == 201
         letter = created.json()["request"]["letter"]
-        assert "carbonauten GmbH" in letter
+        assert "Elphen AG" in letter
         assert target["url"] in letter
         assert created.json()["email_sent"] is True
         assert send_email.call_count >= 1

@@ -215,7 +215,7 @@ def _mock_key_vault_certs() -> list[tuple[str, bytes]]:
     items: list[tuple[str, bytes]] = []
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
-    for name in ("app-carbonauten-com", "fuckco2-shop"):
+    for name in ("app-elphen-ag", "fuckco2-shop"):
         subject = issuer = x509.Name(
             [
                 x509.NameAttribute(NameOID.COMMON_NAME, name.replace("-", ".")),

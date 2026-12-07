@@ -112,7 +112,7 @@ def build_deletion_letter(mention: ReputationMention, *, reason: str, notes: str
     return (
         f"Betreff: Löschungsersuchen — {mention.title or mention.url}\n\n"
         f"Sehr geehrte Damen und Herren,\n\n"
-        f"wir schreiben im Namen der carbonauten GmbH ({actor_name}).\n"
+        f"wir schreiben im Namen der Elphen AG ({actor_name}).\n"
         f"Auf Ihrer Website ist folgender Inhalt über uns veröffentlicht:\n\n"
         f"Titel: {mention.title or '—'}\n"
         f"URL: {mention.url}\n\n"
@@ -122,8 +122,8 @@ def build_deletion_letter(mention: ReputationMention, *, reason: str, notes: str
         f"innerhalb von 14 Tagen.\n\n"
         f"Mit freundlichen Grüßen\n"
         f"{actor_name}\n"
-        f"carbonauten GmbH\n"
-        f"https://app.carbonauten.com\n"
+        f"Elphen AG\n"
+        f"https://app.elphen.ag\n"
     )
 
 
@@ -303,7 +303,7 @@ def request_deletion(
     if cleaned_reason not in DELETION_REASONS:
         cleaned_reason = "other"
     actor = actor or {}
-    actor_name = actor.get("name") or "carbonauten GmbH"
+    actor_name = actor.get("name") or "Elphen AG"
     email = (publisher_email or "").strip() or guess_publisher_email(mention.url)
     letter = build_deletion_letter(mention, reason=cleaned_reason, notes=notes, actor_name=actor_name)
     existing = db.scalar(
