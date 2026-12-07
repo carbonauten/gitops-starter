@@ -24,6 +24,7 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   microsoftAuthEnabled: boolean;
+  marketingSiteEnabled: boolean;
   refresh: () => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
   signInWithMicrosoft: () => void;
@@ -38,6 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [microsoftAuthEnabled, setMicrosoftAuthEnabled] = useState(false);
+  const [marketingSiteEnabled, setMarketingSiteEnabled] = useState(false);
 
   const refresh = useCallback(async () => {
     const current = await fetchCurrentUser();
@@ -52,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const authConfig = await fetchAuthConfig();
         setMicrosoftAuthEnabled(authConfig.microsoft_auth);
+        setMarketingSiteEnabled(authConfig.marketing_site_enabled);
         await refresh();
       } finally {
         setLoading(false);
@@ -96,13 +99,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       microsoftAuthEnabled,
+      marketingSiteEnabled,
       refresh,
       signInWithPassword,
       signInWithMicrosoft,
       signOut,
       setLanguage,
     }),
-    [user, loading, microsoftAuthEnabled, refresh, signInWithPassword, signInWithMicrosoft, signOut, setLanguage],
+    [
+      user,
+      loading,
+      microsoftAuthEnabled,
+      marketingSiteEnabled,
+      refresh,
+      signInWithPassword,
+      signInWithMicrosoft,
+      signOut,
+      setLanguage,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

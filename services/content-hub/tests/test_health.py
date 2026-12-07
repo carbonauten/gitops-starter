@@ -5,6 +5,8 @@ def test_health_endpoint(client):
     assert payload["status"] == "ok"
     assert payload["service"] == "content-hub"
     assert set(payload["supported_languages"]) == {"de", "en", "zh-CN"}
+    # Draft/unreviewed marketing content - must default off, never silently enabled.
+    assert payload["marketing_site_enabled"] is False
 
 
 def test_i18n_bundle_de(client):

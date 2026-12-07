@@ -662,6 +662,7 @@ export type AuthConfig = {
   password_auth: boolean;
   microsoft_auth: boolean;
   mock_auth: boolean;
+  marketing_site_enabled: boolean;
 };
 
 export async function fetchAuthConfig(): Promise<AuthConfig> {
@@ -670,6 +671,7 @@ export async function fetchAuthConfig(): Promise<AuthConfig> {
     password_auth: payload.password_auth,
     microsoft_auth: payload.microsoft_auth,
     mock_auth: payload.mock_auth,
+    marketing_site_enabled: payload.marketing_site_enabled,
   };
 }
 
