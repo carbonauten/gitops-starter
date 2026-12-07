@@ -57,8 +57,11 @@ def note_provider_error(provider: str, *, status_code: int, payload: Any = None,
     )
     if not is_credit and status_code != 429:
         return
-    if status_code == 429 and not is_credit and "quota" not in lowered and "billing" not in lowered:
-        # Plain rate limits are not credit alerts.
+    if status_code == 429 and not is_credit:
+        # Plain rate limits are not credit alerts - but still log them so a
+        # provider whose 429 body doesn't match any known credit/quota
+        # wording isn't dropped completely silently.
+        logger.debug("Dropped 429 from %s as a plain rate limit (code=%s): %s", provider, code, detail)
         return
 
     key = "gpt" if provider in {"gpt", "openai", "azure"} else provider

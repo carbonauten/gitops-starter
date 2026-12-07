@@ -7,10 +7,20 @@ from typing import Any
 
 import httpx
 
+from .ai_credit_service import clear_provider_alert, note_provider_error
 from .config import Settings, get_settings
 from .schemas import SearchResult
 
 logger = logging.getLogger(__name__)
+
+
+def _report_http_error(response: httpx.Response, provider: str) -> None:
+    """Parse a provider's error response and record it for the credit/quota alert system."""
+    try:
+        err_payload = response.json()
+    except Exception:  # noqa: BLE001
+        err_payload = {"error": {"message": response.text[:300]}}
+    note_provider_error(provider, status_code=response.status_code, payload=err_payload)
 
 
 def extract_json_object(raw: str) -> dict[str, Any] | None:
@@ -201,17 +211,9 @@ def chat_completion_raw(
         with httpx.Client(timeout=timeout) as client:
             response = client.post(url, headers=headers, json=body)
             if response.status_code >= 400:
-                try:
-                    err_payload = response.json()
-                except Exception:  # noqa: BLE001
-                    err_payload = {"error": {"message": response.text[:300]}}
-                from .ai_credit_service import note_provider_error
-
-                note_provider_error(provider, status_code=response.status_code, payload=err_payload)
+                _report_http_error(response, provider)
                 response.raise_for_status()
             payload = response.json()
-        from .ai_credit_service import clear_provider_alert
-
         clear_provider_alert(provider)
         choices = payload.get("choices") or []
         if not choices:
@@ -353,13 +355,7 @@ def _try_provider_native_web_answer(
             with httpx.Client(timeout=35.0) as client:
                 response = client.post(url, headers=headers, json=body)
                 if response.status_code >= 400:
-                    from .ai_credit_service import note_provider_error
-
-                    try:
-                        err_payload = response.json()
-                    except Exception:  # noqa: BLE001
-                        err_payload = {"error": {"message": response.text[:300]}}
-                    note_provider_error("grok", status_code=response.status_code, payload=err_payload)
+                    _report_http_error(response, "grok")
                     return None
                 payload = response.json()
             choice = (payload.get("choices") or [{}])[0]
@@ -393,13 +389,7 @@ def _try_provider_native_web_answer(
             with httpx.Client(timeout=40.0) as client:
                 response = client.post(url, headers=headers, json=body)
                 if response.status_code >= 400:
-                    from .ai_credit_service import note_provider_error
-
-                    try:
-                        err_payload = response.json()
-                    except Exception:  # noqa: BLE001
-                        err_payload = {"error": {"message": response.text[:300]}}
-                    note_provider_error("gpt", status_code=response.status_code, payload=err_payload)
+                    _report_http_error(response, "gpt")
                     return None
                 payload = response.json()
             text_parts: list[str] = []
@@ -421,8 +411,6 @@ def _try_provider_native_web_answer(
             content = "\n".join(text_parts).strip() or str(payload.get("output_text") or "").strip()
             if not content:
                 return None
-            from .ai_credit_service import clear_provider_alert
-
             clear_provider_alert("gpt")
             return {"answer": content, "citations": citations, "provider": "gpt"}
     except Exception:  # noqa: BLE001

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -117,7 +118,7 @@ async def ask_search(
     mode = "keyword"
 
     if ai_configured():
-        expanded = expand_search_query(payload.question, language=language, model=ask_model)
+        expanded = await asyncio.to_thread(expand_search_query, payload.question, language=language, model=ask_model)
         if expanded:
             search_query = expanded
             mode = "ai"
@@ -158,7 +159,8 @@ async def ask_search(
     web_citations: list[dict] = []
     if ai_configured() and results:
         enriched = enrich_context_for_ask(db, results)
-        ai_answer = generate_search_answer(
+        ai_answer = await asyncio.to_thread(
+            generate_search_answer,
             payload.question,
             results,
             language=language,
@@ -175,7 +177,7 @@ async def ask_search(
 
     # No (or weak) platform hit → search the public web with GPT/Grok.
     if (empty_platform or not answer) and ai_configured():
-        web = generate_web_answer(payload.question, language=language, model=ask_model)
+        web = await asyncio.to_thread(generate_web_answer, payload.question, language=language, model=ask_model)
         if web and web.get("answer"):
             answer = str(web["answer"])
             web_citations = list(web.get("citations") or [])
@@ -184,7 +186,7 @@ async def ask_search(
     if not answer:
         answer = no_source_answer(language)
 
-    suggestions = suggest_follow_up_queries(payload.question, results, language=language)
+    suggestions = await asyncio.to_thread(suggest_follow_up_queries, payload.question, results, language=language)
     if not suggestions:
         suggestions = build_suggestions(db, limit=5)
 
@@ -201,7 +203,7 @@ async def ask_search(
         "model": ask_model,
         "available_models": available_ask_models(),
         "web_citations": web_citations,
-        "ai_credit_alerts": get_ai_credit_alerts(),
+        "ai_credit_alerts": await asyncio.to_thread(get_ai_credit_alerts),
     }
 
 
