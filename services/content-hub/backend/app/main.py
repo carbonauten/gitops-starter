@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from .config import get_settings
 from .database import ensure_upload_dir, init_database
@@ -21,6 +21,14 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+
+# The app moved from app.carbonauten.com to app.elphen.ag; permanently redirect
+# anyone still hitting the old domain (bookmarks, indexed links, stale
+# integrations) rather than letting it fall through to whatever else answers
+# there. Note: fuckco2.shop runs on this same Railway app - this must stay
+# scoped to the exact old app hostname, never a broader carbonauten.com match.
+OLD_APP_HOST = "app.carbonauten.com"
+NEW_APP_ORIGIN = "https://app.elphen.ag"
 
 
 @asynccontextmanager
@@ -122,6 +130,16 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["Content-Language"] = request.state.language
         return response
+
+    @app.middleware("http")
+    async def redirect_old_app_domain(request: Request, call_next):
+        host = (request.headers.get("host") or "").split(":")[0].lower()
+        if host == OLD_APP_HOST:
+            target = f"{NEW_APP_ORIGIN}{request.url.path}"
+            if request.url.query:
+                target = f"{target}?{request.url.query}"
+            return RedirectResponse(url=target, status_code=308)
+        return await call_next(request)
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException):
