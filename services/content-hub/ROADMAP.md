@@ -825,7 +825,7 @@ Siehe [DEPLOY-RAILWAY.md](./DEPLOY-RAILWAY.md).
 
 ## Sprint M — Web-Reputation-Crawler ✅ (MVP)
 
-**Ziel:** Öffentliche Artikel und Meldungen zu carbonauten GmbH / FuckCo2 sammeln, negative Treffer hervorheben, Löschanträge intern dokumentieren.
+**Ziel:** Öffentliche Artikel und Meldungen zu Elphen AG / FuckCo2 sammeln, negative Treffer hervorheben, Löschanträge intern dokumentieren.
 
 ### Deliverables
 

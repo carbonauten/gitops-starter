@@ -97,8 +97,8 @@ _MOCK_CHILDREN: dict[str, dict[str, list[dict[str, Any]]]] = {
             },
             {
                 "id": "sp-file-cert-ssl",
-                "name": "app_carbonauten_com.crt",
-                "original_name": "app_carbonauten_com.crt",
+                "name": "app_elphen_ag.crt",
+                "original_name": "app_elphen_ag.crt",
                 "size_bytes": 2_400,
                 "content_type": "application/pkix-cert",
                 "web_url": "https://www.office.com",

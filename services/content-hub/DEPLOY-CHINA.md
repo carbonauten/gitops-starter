@@ -34,7 +34,7 @@ Sync uses authenticated HTTP endpoints (`/api/sync/export` and `/api/sync/import
 |----------|------------|------------|---------|
 | `DEPLOYMENT_REGION` | `eu` | `cn` | Region identifier |
 | `STORAGE_BACKEND` | `local` | `oss` | File storage backend |
-| `SYNC_PEER_URL` | `https://platform.cn.carbonauten.com` | `https://app.carbonauten.com` | Peer instance URL |
+| `SYNC_PEER_URL` | `https://platform.cn.carbonauten.com` | `https://app.elphen.ag` | Peer instance URL |
 | `SYNC_PEER_REGION` | `cn` | `eu` | Peer region label |
 | `SYNC_API_KEY` | shared secret | same secret | Sync authentication |
 
@@ -64,7 +64,7 @@ Point DNS `platform.cn.carbonauten.com` to the Alibaba ECS load balancer or SLB.
 Manual API (same `X-Sync-Key` header):
 
 ```bash
-curl -H "X-Sync-Key: $SYNC_API_KEY" https://app.carbonauten.com/api/sync/export
+curl -H "X-Sync-Key: $SYNC_API_KEY" https://app.elphen.ag/api/sync/export
 curl -X POST -H "X-Sync-Key: $SYNC_API_KEY" -H "Content-Type: application/json" \
   -d @export.json https://platform.cn.carbonauten.com/api/sync/import
 ```

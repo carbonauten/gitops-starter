@@ -253,7 +253,7 @@ export function WordPressPage() {
               <input
                 value={siteBaseUrl}
                 onChange={(event) => setSiteBaseUrl(event.target.value)}
-                placeholder="https://carbonauten.com"
+                placeholder="https://elphen.ag"
                 required
                 autoComplete="off"
               />
@@ -366,7 +366,7 @@ export function WordPressPage() {
                     <input
                       value={installDomain}
                       onChange={(event) => setInstallDomain(event.target.value)}
-                      placeholder="carbonauten.com"
+                      placeholder="elphen.ag"
                       required
                       autoComplete="off"
                     />

@@ -72,13 +72,13 @@ Die App wandelt `postgres://` automatisch für SQLAlchemy um.
 | `AZURE_CLIENT_SECRET` | Entra App Registration |
 | `IT_ADMIN_EMAILS` | z. B. `it@carbonauten.com,admin@carbonauten.com` |
 | `DEFAULT_USER_ROLE` | `editor` (Standard für neue Mitarbeiter) |
-| `REDIRECT_URI` | `https://app.carbonauten.com/api/auth/callback` (bei Custom Domain) |
+| `REDIRECT_URI` | `https://app.elphen.ag/api/auth/callback` (bei Custom Domain) |
 
 `IT_ADMIN_EMAILS` erhält **immer** die Master-Rolle (`it_master`).
 
-Prüfen ob die Variable aktiv ist: `https://app.carbonauten.com/api/health` → `"it_admin_configured": true`
+Prüfen ob die Variable aktiv ist: `https://app.elphen.ag/api/health` → `"it_admin_configured": true`
 
-Prüfen: `https://app.carbonauten.com/api/health` → `"password_auth": true`, `"bootstrap_admin_configured": true`
+Prüfen: `https://app.elphen.ag/api/health` → `"password_auth": true`, `"bootstrap_admin_configured": true`
 
 > `INITIAL_ADMIN_PASSWORD` wird bei jedem Deploy für `INITIAL_ADMIN_EMAIL` synchronisiert (Passwort-Reset). Nach dem ersten Login kann die Variable in Railway entfernt werden.
 
@@ -88,17 +88,17 @@ Prüfen: `https://app.carbonauten.com/api/health` → `"password_auth": true`, `
 
 | Variable | Wert | Pflicht |
 |----------|------|---------|
-| `APP_PUBLIC_URL` | z. B. `https://app.carbonauten.com` | ✅ (für korrekten Einladungslink) |
+| `APP_PUBLIC_URL` | z. B. `https://app.elphen.ag` | ✅ (für korrekten Einladungslink) |
 | `RESEND_API_KEY` | API-Key von [resend.com](https://resend.com) | ✅ (empfohlen auf Railway) |
-| `SMTP_FROM_EMAIL` | z. B. `noreply@carbonauten.com` (Domain in Resend verifizieren) | ✅ |
-| `SMTP_FROM_NAME` | z. B. `Carbonauten Platform` | optional |
+| `SMTP_FROM_EMAIL` | z. B. `noreply@elphen.ag` (Domain in Resend verifizieren) | ✅ |
+| `SMTP_FROM_NAME` | z. B. `Elphen Platform` | optional |
 | `INVITE_EXPIRY_DAYS` | `7` (Standard) | optional |
 
 **Resend einrichten (5 Min):**
 1. Account auf [resend.com](https://resend.com) anlegen
-2. Domain `carbonauten.com` hinzufügen → DNS-Einträge setzen (SPF, DKIM)
+2. Domain `elphen.ag` hinzufügen → DNS-Einträge setzen (SPF, DKIM)
 3. API Key erstellen → als `RESEND_API_KEY` in Railway
-4. `SMTP_FROM_EMAIL` = verifizierte Absender-Adresse (z. B. `noreply@carbonauten.com`)
+4. `SMTP_FROM_EMAIL` = verifizierte Absender-Adresse (z. B. `noreply@elphen.ag`)
 5. Redeploy → `/api/health` sollte `"email_provider": "resend"` zeigen
 
 ### KI-Suche (optional, empfohlen)
@@ -203,9 +203,9 @@ E-Mail/Passwort und Microsoft-Login funktionieren **parallel**. Bestehende Konte
 4. Redirect URI (Web):
 
 ```text
-https://app.carbonauten.com/api/auth/callback
-https://app.carbonauten.com/api/integrations/microsoft/callback
-https://app.carbonauten.com/api/integrations/outlook/callback
+https://app.elphen.ag/api/auth/callback
+https://app.elphen.ag/api/integrations/microsoft/callback
+https://app.elphen.ag/api/integrations/outlook/callback
 ```
 
 5. **Register** klicken und notieren:
@@ -231,7 +231,7 @@ https://app.carbonauten.com/api/integrations/outlook/callback
 | `AZURE_TENANT_ID` | Directory (tenant) ID |
 | `AZURE_CLIENT_ID` | Application (client) ID |
 | `AZURE_CLIENT_SECRET` | Client Secret |
-| `APP_PUBLIC_URL` | `https://app.carbonauten.com` |
+| `APP_PUBLIC_URL` | `https://app.elphen.ag` |
 | `ENTRA_MOCK_AUTH` | `false` |
 | `IT_ADMIN_EMAILS` | `mike.mueller@carbonauten.com` |
 
@@ -240,15 +240,15 @@ https://app.carbonauten.com/api/integrations/outlook/callback
 Alternativ statt `APP_PUBLIC_URL`:
 
 ```text
-REDIRECT_URI=https://app.carbonauten.com/api/auth/callback
+REDIRECT_URI=https://app.elphen.ag/api/auth/callback
 ```
 
 ### 8.5 Testen
 
 1. Redeploy abwarten
-2. `https://app.carbonauten.com/api/health` prüfen:
+2. `https://app.elphen.ag/api/health` prüfen:
    - `"microsoft_auth": true`
-   - `"sso_redirect_uri": "https://app.carbonauten.com/api/auth/callback"`
+   - `"sso_redirect_uri": "https://app.elphen.ag/api/auth/callback"`
 3. `/login` öffnen → **Mit Microsoft anmelden**
 4. Mit M365-Konto anmelden
 5. IT-Master-E-Mails erhalten automatisch die Master-Rolle
@@ -401,7 +401,7 @@ Oder manuell: Service → **Deployments** → **Redeploy**.
 
 ## 11. Shop-Domain fuckco2.shop (produktiv)
 
-Der Shop läuft auf derselben Railway-App wie `app.carbonauten.com`.
+Der Shop läuft auf derselben Railway-App wie `app.elphen.ag`.
 
 ### DNS
 1. Railway → **Custom Domain** → `fuckco2.shop` (+ optional `www`)
@@ -423,7 +423,7 @@ Der Shop läuft auf derselben Railway-App wie `app.carbonauten.com`.
 | `SHOP_RETURN_WINDOW_DAYS` | Retourenfrist in Tagen ab bezahlt/versendet (Default `30`) |
 | `REPUTATION_CRAWL_ENABLED` | Web-Reputation-Crawler an/aus (Default `true`) |
 | `REPUTATION_CRAWL_INTERVAL_HOURS` | Automatischer Crawl-Abstand (Default `6`) |
-| `REPUTATION_BRAND_TERMS` | Markenbegriffe für On-Brand-Filter, komma-getrennt (Default `carbonauten GmbH,carbonauten,FuckCo2,fuckco2,碳基科技`) |
+| `REPUTATION_BRAND_TERMS` | Markenbegriffe für On-Brand-Filter, komma-getrennt (Default `carbonauten GmbH,carbonauten,FuckCo2,fuckco2,碳基科技,Elphen AG,elphen`) |
 | `REPUTATION_PEOPLE` | Personen für LinkedIn-Suche, komma-getrennt (Default `Torsten Becker`) |
 | `REPUTATION_LOOKBACK_DAYS` | Datierte Treffer älter als das werden verworfen (Default `90`); `0` deaktiviert das Zeitfenster. Gilt nur für Quellen mit echtem Datum (Google News RSS inkl. WordPress-Feed-Fallback) — DuckDuckGo-Treffer haben kein Datum und werden nie herausgefiltert. |
 | `SHOP_REQUIRE_ACCOUNT_CHECKOUT` | `true` = Checkout nur mit Kundenkonto |
@@ -450,7 +450,7 @@ Der Shop läuft auf derselben Railway-App wie `app.carbonauten.com`.
 - Produkte: Platform → **Shop-Produkte**
 - Bestellungen: Platform → **Bestellungen**
 - Monitoring: Platform → **Monitoring**
-- Vorschau: `https://app.carbonauten.com/shop`
+- Vorschau: `https://app.elphen.ag/shop`
 - Ohne Stripe-Key fällt Kartenzahlung auf **Rechnung** zurück
 
 ---

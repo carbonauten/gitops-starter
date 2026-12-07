@@ -713,7 +713,7 @@ export function ImapMailPage() {
                       <input
                         value={domainsInput}
                         onChange={(event) => setDomainsInput(event.target.value)}
-                        placeholder="carbonauten.com, fuckco2.shop"
+                        placeholder="elphen.ag, fuckco2.shop"
                         autoComplete="off"
                       />
                     </label>
@@ -794,7 +794,7 @@ export function ImapMailPage() {
                     <input
                       value={autoDomain}
                       onChange={(event) => setAutoDomain(event.target.value)}
-                      placeholder="carbonauten.com"
+                      placeholder="elphen.ag"
                       required
                       autoComplete="off"
                       list={knownDomains.length > 0 ? "strato-known-domains" : undefined}
@@ -862,7 +862,7 @@ export function ImapMailPage() {
                 <input
                   value={label}
                   onChange={(event) => setLabel(event.target.value)}
-                  placeholder="info@carbonauten.com"
+                  placeholder="info@elphen.ag"
                   required
                   autoComplete="off"
                 />
@@ -899,7 +899,7 @@ export function ImapMailPage() {
                 <input
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="info@carbonauten.com"
+                  placeholder="info@elphen.ag"
                   required
                   autoComplete="off"
                 />

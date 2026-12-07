@@ -160,7 +160,7 @@ export function MailServerPage() {
             <input
               value={apiUrl}
               onChange={(event) => setApiUrl(event.target.value)}
-              placeholder="https://mail.carbonauten.com"
+              placeholder="https://mail.elphen.ag"
               required
               autoComplete="off"
             />
@@ -180,7 +180,7 @@ export function MailServerPage() {
             <input
               value={defaultDomain}
               onChange={(event) => setDefaultDomain(event.target.value)}
-              placeholder="carbonauten.com"
+              placeholder="elphen.ag"
               autoComplete="off"
             />
           </label>
@@ -218,7 +218,7 @@ export function MailServerPage() {
               <input
                 value={newDomain}
                 onChange={(event) => setNewDomain(event.target.value)}
-                placeholder="carbonauten.com"
+                placeholder="elphen.ag"
                 required
                 autoComplete="off"
               />
