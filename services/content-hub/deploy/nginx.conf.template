@@ -42,7 +42,10 @@ http {
     }
 
     server {
-        listen 0.0.0.0:${PORT};
+        # default_server is required: `server_name _` is NOT a wildcard in nginx.
+        # Without it, any Host that isn't app.carbonauten.com falls through to the
+        # first server block above (the 301 to app.elphen.ag) -> redirect loop.
+        listen 0.0.0.0:${PORT} default_server;
         server_name _;
         root /app/static;
 
