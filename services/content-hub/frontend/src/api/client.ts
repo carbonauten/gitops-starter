@@ -1002,10 +1002,15 @@ export type Meeting = {
   id: string;
   room_name: string;
   title: string;
+  description?: string;
+  status?: "scheduled" | "cancelled";
+  created_by_id?: string;
   created_by_name: string;
   created_at?: string | null;
   scheduled_at?: string | null;
   duration_minutes?: number;
+  timezone?: string;
+  attendees?: string[];
   url: string;
   domain: string;
   ics_url: string;
@@ -1038,13 +1043,51 @@ export type ScheduleMeetingResult = {
 
 export async function scheduleMeeting(payload: {
   title: string;
+  description: string;
   scheduled_at: string;
   duration_minutes: number;
-  attendees: string;
+  timezone: string;
+  attendees: string[];
 }): Promise<ScheduleMeetingResult> {
   return request<ScheduleMeetingResult>("/api/meetings/schedule", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export type UpdateMeetingResult = {
+  meeting: Meeting;
+  attendee_emails: string[];
+  outlook_updated: boolean;
+  mailbox_org_updated: boolean;
+};
+
+export async function updateMeeting(
+  id: string,
+  payload: Partial<{
+    title: string;
+    description: string;
+    scheduled_at: string;
+    duration_minutes: number;
+    timezone: string;
+    attendees: string[];
+  }>,
+): Promise<UpdateMeetingResult> {
+  return request<UpdateMeetingResult>(`/api/meetings/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export type CancelMeetingResult = {
+  meeting: Meeting;
+  outlook_cancelled: boolean;
+  mailbox_org_cancelled: boolean;
+};
+
+export async function cancelMeeting(id: string): Promise<CancelMeetingResult> {
+  return request<CancelMeetingResult>(`/api/meetings/${id}/cancel`, {
+    method: "POST",
   });
 }
 

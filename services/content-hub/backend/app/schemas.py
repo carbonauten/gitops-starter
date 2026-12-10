@@ -49,9 +49,20 @@ class MailboxOrgConnectRequest(BaseModel):
 
 class MeetingScheduleRequest(BaseModel):
     title: str = Field(default="", max_length=300)
+    description: str = Field(default="", max_length=4000)
     scheduled_at: datetime
     duration_minutes: int = Field(default=30, ge=5, le=480)
-    attendees: str = Field(default="", max_length=2000)
+    timezone: str = Field(default="UTC", max_length=64)
+    attendees: list[str] = Field(default_factory=list)
+
+
+class MeetingUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=300)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    scheduled_at: Optional[datetime] = None
+    duration_minutes: Optional[int] = Field(default=None, ge=5, le=480)
+    timezone: Optional[str] = Field(default=None, max_length=64)
+    attendees: Optional[list[str]] = None
 
 
 class ArticleUpdate(BaseModel):

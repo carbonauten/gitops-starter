@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Generator, Optional
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, LargeBinary, String, Text, UniqueConstraint, create_engine, event, func, select, text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, create_engine, event, func, select, text
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +331,35 @@ class Meeting(Base):
     # connected, a real Outlook calendar invite to attendees.
     scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    # "scheduled" | "cancelled" - cancelling a meeting is a soft delete
+    # (the row and its attendees stay around) rather than a hard delete, so
+    # it keeps showing up in history/audit contexts.
+    status: Mapped[str] = mapped_column(String(20), default="scheduled")
+    description: Mapped[str] = mapped_column(Text, default="")
+    # IANA zone the organizer picked the meeting in (e.g. "Europe/Berlin");
+    # scheduled_at itself always stays UTC - this is only used to render the
+    # "configured time" alongside each viewer's own local time.
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    # Set once an Outlook calendar event / mailbox.org CalDAV invite has been
+    # created for this meeting, so a later edit/cancel can update or cancel
+    # that same external event instead of creating a new one.
+    outlook_event_id: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    mailbox_org_event_uid: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+
+    attendees: Mapped[list["MeetingAttendee"]] = relationship(cascade="all, delete-orphan")
+
+
+class MeetingAttendee(Base):
+    """One invited attendee e-mail for a scheduled Meeting, kept as its own
+    row (rather than a comma-separated column) so attendees can be diffed on
+    edit and so each invite is individually auditable."""
+
+    __tablename__ = "meeting_attendees"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    meeting_id: Mapped[str] = mapped_column(String(36), ForeignKey("meetings.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class ImapMailAccount(Base):
