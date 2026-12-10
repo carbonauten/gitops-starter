@@ -206,7 +206,7 @@ def test_create_event_puts_ics(monkeypatch):
 
 def test_send_meeting_invite_false_when_not_connected(db_session):
     start = datetime.now(timezone.utc) + timedelta(days=1)
-    result = mailbox_org_service.send_meeting_invite(
+    invited, uid = mailbox_org_service.send_meeting_invite(
         db_session,
         user_id="nobody",
         organizer_name="Mike",
@@ -216,7 +216,8 @@ def test_send_meeting_invite_false_when_not_connected(db_session):
         meeting_url="https://meet.jit.si/x",
         attendee_emails=["a@example.com"],
     )
-    assert result is False
+    assert invited is False
+    assert uid is None
 
 
 def test_send_meeting_invite_sends_email_when_attendees_present(db_session, monkeypatch):
@@ -250,7 +251,7 @@ def test_send_meeting_invite_sends_email_when_attendees_present(db_session, monk
     monkeypatch.setattr(mailbox_org_service.smtplib, "SMTP", _FakeSmtp)
 
     start = datetime.now(timezone.utc) + timedelta(days=1)
-    result = mailbox_org_service.send_meeting_invite(
+    invited, uid = mailbox_org_service.send_meeting_invite(
         db_session,
         user_id="u1",
         organizer_name="Anna",
@@ -260,7 +261,8 @@ def test_send_meeting_invite_sends_email_when_attendees_present(db_session, monk
         meeting_url="https://meet.jit.si/carbonauten-x",
         attendee_emails=["ben@example.com"],
     )
-    assert result is True
+    assert invited is True
+    assert uid
     assert len(sent_messages) == 1
     assert sent_messages[0]["To"] == "ben@example.com"
 
@@ -276,7 +278,7 @@ def test_send_meeting_invite_without_attendees_only_writes_calendar(db_session, 
     )
 
     start = datetime.now(timezone.utc) + timedelta(days=1)
-    result = mailbox_org_service.send_meeting_invite(
+    invited, uid = mailbox_org_service.send_meeting_invite(
         db_session,
         user_id="u1",
         organizer_name="Anna",
@@ -286,5 +288,6 @@ def test_send_meeting_invite_without_attendees_only_writes_calendar(db_session, 
         meeting_url="https://meet.jit.si/carbonauten-x",
         attendee_emails=[],
     )
-    assert result is False
+    assert invited is False
+    assert uid
     assert create_event_calls == [1]

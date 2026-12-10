@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
+  cancelMeeting,
   createMeeting,
   fetchMeetings,
   fetchUpcomingMeetings,
   scheduleMeeting,
+  updateMeeting,
   type Meeting,
 } from "../api/client";
+import { MeetingScheduleModal, type MeetingScheduleFormValues } from "../components/MeetingScheduleModal";
 import { useAuth } from "../hooks/useAuth";
+import { meetingTimeLines } from "../utils/meetingTime";
 
 const JITSI_SCRIPT_SRC = "https://meet.jit.si/external_api.js";
 
@@ -37,18 +41,6 @@ function loadJitsiScript(): Promise<void> {
   return jitsiScriptPromise;
 }
 
-function defaultScheduleDate(): string {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() + 30);
-  return now.toISOString().slice(0, 10);
-}
-
-function defaultScheduleTime(): string {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() + 30);
-  return now.toISOString().slice(11, 16);
-}
-
 export function MeetingsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -61,12 +53,8 @@ export function MeetingsPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<{ dispose: () => void } | null>(null);
 
-  const [showSchedule, setShowSchedule] = useState(false);
-  const [scheduleTitle, setScheduleTitle] = useState("");
-  const [scheduleDate, setScheduleDate] = useState(defaultScheduleDate);
-  const [scheduleTime, setScheduleTime] = useState(defaultScheduleTime);
-  const [scheduleDuration, setScheduleDuration] = useState(30);
-  const [scheduleAttendees, setScheduleAttendees] = useState("");
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
 
   const loadMeetings = useCallback(async () => {
     try {
@@ -149,36 +137,41 @@ export function MeetingsPage() {
     }
   }
 
-  async function handleSchedule(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  async function handleCreateSchedule(values: MeetingScheduleFormValues) {
+    const result = await scheduleMeeting(values);
+    if (result.outlook_invited && result.mailbox_org_invited) {
+      setNotice(`${t("meetings.scheduledWithOutlook")} ${t("meetings.scheduledWithMailboxOrg")}`);
+    } else if (result.outlook_invited) {
+      setNotice(t("meetings.scheduledWithOutlook"));
+    } else if (result.mailbox_org_invited) {
+      setNotice(t("meetings.scheduledWithMailboxOrg"));
+    } else {
+      setNotice(t("meetings.scheduled"));
+    }
+    setError("");
+    setShowScheduleModal(false);
+    await loadUpcoming();
+  }
+
+  async function handleUpdateSchedule(values: MeetingScheduleFormValues) {
+    if (!editingMeeting) return;
+    await updateMeeting(editingMeeting.id, values);
+    setNotice(t("meetings.scheduled"));
+    setError("");
+    setEditingMeeting(null);
+    await loadUpcoming();
+  }
+
+  async function handleCancel(meeting: Meeting) {
+    if (!window.confirm(t("meetings.cancelConfirm"))) return;
     setError("");
     setNotice("");
     try {
-      const scheduledAt = new Date(`${scheduleDate}T${scheduleTime}:00`).toISOString();
-      const result = await scheduleMeeting({
-        title: scheduleTitle,
-        scheduled_at: scheduledAt,
-        duration_minutes: scheduleDuration,
-        attendees: scheduleAttendees,
-      });
-      if (result.outlook_invited && result.mailbox_org_invited) {
-        setNotice(`${t("meetings.scheduledWithOutlook")} ${t("meetings.scheduledWithMailboxOrg")}`);
-      } else if (result.outlook_invited) {
-        setNotice(t("meetings.scheduledWithOutlook"));
-      } else if (result.mailbox_org_invited) {
-        setNotice(t("meetings.scheduledWithMailboxOrg"));
-      } else {
-        setNotice(t("meetings.scheduled"));
-      }
-      setScheduleTitle("");
-      setScheduleAttendees("");
-      setShowSchedule(false);
+      await cancelMeeting(meeting.id);
+      setNotice(t("meetings.cancelSuccess"));
       await loadUpcoming();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.error"));
-    } finally {
-      setBusy(false);
+      setError(err instanceof Error ? err.message : t("meetings.cancelFailed"));
     }
   }
 
@@ -213,61 +206,11 @@ export function MeetingsPage() {
       <div className="integration-connect-block">
         <div className="integration-connect-header">
           <strong>{t("meetings.scheduleTitle")}</strong>
-          <button type="button" className="ghost-button" onClick={() => setShowSchedule((value) => !value)}>
-            {showSchedule ? t("common.close") : t("meetings.scheduleButton")}
+          <button type="button" className="ghost-button" onClick={() => setShowScheduleModal(true)}>
+            {t("meetings.scheduleButton")}
           </button>
         </div>
         <p className="muted">{t("meetings.scheduleHint")}</p>
-        {showSchedule ? (
-          <form className="entra-setup-form" onSubmit={(event) => void handleSchedule(event)}>
-            <label>
-              {t("meetings.scheduleTitleLabel")}
-              <input value={scheduleTitle} onChange={(event) => setScheduleTitle(event.target.value)} />
-            </label>
-            <div className="row-actions">
-              <label>
-                {t("meetings.scheduleDateLabel")}
-                <input
-                  type="date"
-                  value={scheduleDate}
-                  onChange={(event) => setScheduleDate(event.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                {t("meetings.scheduleTimeLabel")}
-                <input
-                  type="time"
-                  value={scheduleTime}
-                  onChange={(event) => setScheduleTime(event.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                {t("meetings.scheduleDurationLabel")}
-                <input
-                  type="number"
-                  min={5}
-                  max={480}
-                  value={scheduleDuration}
-                  onChange={(event) => setScheduleDuration(Number(event.target.value) || 30)}
-                />
-              </label>
-            </div>
-            <label>
-              {t("meetings.scheduleAttendeesLabel")}
-              <input
-                value={scheduleAttendees}
-                onChange={(event) => setScheduleAttendees(event.target.value)}
-                placeholder="anna@example.com, ben@example.com"
-              />
-              <span className="muted">{t("meetings.scheduleAttendeesHint")}</span>
-            </label>
-            <button type="submit" className="primary-button" disabled={busy}>
-              {t("meetings.scheduleSubmit")}
-            </button>
-          </form>
-        ) : null}
       </div>
 
       {upcoming.length > 0 ? (
@@ -279,26 +222,44 @@ export function MeetingsPage() {
             </button>
           </div>
           <ul className="meeting-list">
-            {upcoming.map((meeting) => (
-              <li key={meeting.id} className="meeting-list-item">
-                <div>
-                  <strong>{meeting.title || meeting.room_name}</strong>
-                  <p className="muted">
-                    {meeting.scheduled_at ? new Date(meeting.scheduled_at).toLocaleString() : ""}
-                    {" · "}
-                    {t("meetings.startedBy", { name: meeting.created_by_name })}
-                  </p>
-                </div>
-                <div className="row-actions">
-                  <a className="ghost-button link-button" href={meeting.ics_url} download>
-                    {t("meetings.downloadIcs")}
-                  </a>
-                  <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
-                    {t("meetings.copyLink")}
-                  </button>
-                </div>
-              </li>
-            ))}
+            {upcoming.map((meeting) => {
+              const isPast = meeting.scheduled_at ? new Date(meeting.scheduled_at).getTime() <= Date.now() : false;
+              const timeLines = meeting.scheduled_at
+                ? meetingTimeLines(meeting.scheduled_at, meeting.timezone || "UTC", t)
+                : null;
+              return (
+                <li key={meeting.id} className="meeting-list-item">
+                  <div>
+                    <strong>{meeting.title || meeting.room_name}</strong>
+                    {timeLines ? (
+                      <div className="meeting-time-lines muted">
+                        <span>{timeLines.configuredLine}</span>
+                        <span>{timeLines.yourLine}</span>
+                      </div>
+                    ) : null}
+                    <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
+                  </div>
+                  <div className="row-actions">
+                    <a className="ghost-button link-button" href={meeting.ics_url} download>
+                      {t("meetings.downloadIcs")}
+                    </a>
+                    <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
+                      {t("meetings.copyLink")}
+                    </button>
+                    {!isPast ? (
+                      <button type="button" className="ghost-button" onClick={() => setEditingMeeting(meeting)}>
+                        {t("meetings.editButton")}
+                      </button>
+                    ) : null}
+                    {!isPast ? (
+                      <button type="button" className="ghost-button" onClick={() => void handleCancel(meeting)}>
+                        {t("meetings.cancelButton")}
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}
@@ -333,6 +294,30 @@ export function MeetingsPage() {
           </ul>
         )}
       </div>
+
+      {showScheduleModal ? (
+        <MeetingScheduleModal
+          mode="create"
+          onSubmit={handleCreateSchedule}
+          onClose={() => setShowScheduleModal(false)}
+        />
+      ) : null}
+
+      {editingMeeting ? (
+        <MeetingScheduleModal
+          mode="edit"
+          initialValues={{
+            title: editingMeeting.title,
+            description: editingMeeting.description || "",
+            scheduled_at: editingMeeting.scheduled_at || new Date().toISOString(),
+            duration_minutes: editingMeeting.duration_minutes || 30,
+            timezone: editingMeeting.timezone || "UTC",
+            attendees: editingMeeting.attendees || [],
+          }}
+          onSubmit={handleUpdateSchedule}
+          onClose={() => setEditingMeeting(null)}
+        />
+      ) : null}
     </section>
   );
 }

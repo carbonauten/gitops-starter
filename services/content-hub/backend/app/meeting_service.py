@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from .database import Meeting
+from .database import Meeting, MeetingAttendee
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +48,15 @@ def _serialize(meeting: Meeting) -> dict[str, Any]:
         "id": meeting.id,
         "room_name": meeting.room_name,
         "title": meeting.title,
+        "description": meeting.description or "",
+        "status": meeting.status or "scheduled",
+        "created_by_id": meeting.created_by_id,
         "created_by_name": meeting.created_by_name,
         "created_at": _as_utc(meeting.created_at).isoformat() if meeting.created_at else None,
         "scheduled_at": _as_utc(meeting.scheduled_at).isoformat() if meeting.scheduled_at else None,
         "duration_minutes": meeting.duration_minutes,
+        "timezone": meeting.timezone or "UTC",
+        "attendees": sorted(attendee.email for attendee in (meeting.attendees or [])),
         "url": meeting_url(meeting.room_name),
         "domain": JITSI_DOMAIN,
         "ics_url": f"/api/meetings/{meeting.id}/ics",
@@ -64,6 +69,7 @@ def create_meeting(db: Session, *, user: dict[str, Any], title: str = "") -> dic
         title=(title or "").strip()[:300],
         created_by_id=str(user.get("db_id") or user.get("id") or ""),
         created_by_name=str(user.get("name") or "User"),
+        status="scheduled",
     )
     db.add(meeting)
     db.commit()
@@ -71,9 +77,16 @@ def create_meeting(db: Session, *, user: dict[str, Any], title: str = "") -> dic
     return _serialize(meeting)
 
 
-def parse_attendee_emails(raw: str) -> list[str]:
-    candidates = re.split(r"[,;\s]+", (raw or "").strip())
-    return [email for email in candidates if EMAIL_RE.match(email)]
+def parse_attendee_emails(raw: str | list[str]) -> list[str]:
+    """Accepts either the legacy free-text form (comma/semicolon/space
+    separated) or a list of strings (the current MeetingScheduleRequest
+    shape) and returns the subset that look like valid email addresses,
+    silently dropping anything else - same lenient behaviour either way."""
+    if isinstance(raw, list):
+        candidates = [str(item).strip() for item in raw]
+    else:
+        candidates = re.split(r"[,;\s]+", (raw or "").strip())
+    return [email for email in candidates if email and EMAIL_RE.match(email)]
 
 
 def schedule_meeting(
@@ -83,6 +96,9 @@ def schedule_meeting(
     title: str,
     scheduled_at: datetime,
     duration_minutes: int = 30,
+    description: str = "",
+    timezone_name: str = "UTC",
+    attendee_emails: list[str] | None = None,
 ) -> dict[str, Any]:
     if scheduled_at.tzinfo is None:
         scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
@@ -91,11 +107,17 @@ def schedule_meeting(
     meeting = Meeting(
         room_name=_new_room_name(),
         title=(title or "").strip()[:300] or "Meeting",
+        description=(description or "").strip(),
         created_by_id=str(user.get("db_id") or user.get("id") or ""),
         created_by_name=str(user.get("name") or "User"),
         scheduled_at=scheduled_at,
         duration_minutes=duration,
+        timezone=(timezone_name or "UTC").strip() or "UTC",
+        status="scheduled",
     )
+    for email in attendee_emails or []:
+        meeting.attendees.append(MeetingAttendee(email=email))
+
     db.add(meeting)
     db.commit()
     db.refresh(meeting)
@@ -109,6 +131,101 @@ def get_meeting(db: Session, *, meeting_id: str) -> Meeting:
     return meeting
 
 
+def _assert_editable(meeting: Meeting) -> None:
+    """Shared guard for update/cancel: a meeting can only be changed before
+    it starts, and never once it has been cancelled."""
+    if meeting.status == "cancelled":
+        raise HTTPException(status_code=409, detail="already_cancelled")
+    if meeting.scheduled_at is None:
+        raise HTTPException(status_code=400, detail="not_a_scheduled_meeting")
+    if _as_utc(meeting.scheduled_at) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="meeting_already_started")
+
+
+def update_meeting(
+    db: Session,
+    *,
+    meeting_id: str,
+    title: str | None = None,
+    description: str | None = None,
+    scheduled_at: datetime | None = None,
+    duration_minutes: int | None = None,
+    timezone_name: str | None = None,
+    attendee_emails: list[str] | None = None,
+) -> dict[str, Any]:
+    meeting = get_meeting(db, meeting_id=meeting_id)
+    _assert_editable(meeting)
+
+    if title is not None:
+        meeting.title = title.strip()[:300] or "Meeting"
+    if description is not None:
+        meeting.description = description.strip()
+    if scheduled_at is not None:
+        if scheduled_at.tzinfo is None:
+            scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
+        meeting.scheduled_at = scheduled_at
+    if duration_minutes is not None:
+        meeting.duration_minutes = max(5, min(int(duration_minutes), 8 * 60))
+    if timezone_name is not None:
+        meeting.timezone = timezone_name.strip() or "UTC"
+
+    added: list[str] = []
+    removed: list[str] = []
+    if attendee_emails is not None:
+        existing = {attendee.email: attendee for attendee in meeting.attendees}
+        new_set = set(attendee_emails)
+        removed = [email for email in existing if email not in new_set]
+        added = [email for email in attendee_emails if email not in existing]
+        for email in removed:
+            meeting.attendees.remove(existing[email])
+        for email in added:
+            meeting.attendees.append(MeetingAttendee(email=email))
+
+    db.commit()
+    db.refresh(meeting)
+    return {
+        "meeting": _serialize(meeting),
+        "added_attendees": added,
+        "removed_attendees": removed,
+        "attendee_emails": [attendee.email for attendee in meeting.attendees],
+        "outlook_event_id": meeting.outlook_event_id,
+        "mailbox_org_event_uid": meeting.mailbox_org_event_uid,
+    }
+
+
+def set_meeting_external_ids(
+    db: Session,
+    *,
+    meeting_id: str,
+    outlook_event_id: str | None = None,
+    mailbox_org_event_uid: str | None = None,
+) -> None:
+    """Persists the IDs returned by the Outlook/mailbox.org invite calls on
+    the Meeting row, so a later edit/cancel can update or cancel the same
+    external event instead of leaving a stale one behind."""
+    meeting = get_meeting(db, meeting_id=meeting_id)
+    if outlook_event_id is not None:
+        meeting.outlook_event_id = outlook_event_id
+    if mailbox_org_event_uid is not None:
+        meeting.mailbox_org_event_uid = mailbox_org_event_uid
+    db.commit()
+
+
+def cancel_meeting(db: Session, *, meeting_id: str) -> dict[str, Any]:
+    meeting = get_meeting(db, meeting_id=meeting_id)
+    _assert_editable(meeting)
+
+    meeting.status = "cancelled"
+    db.commit()
+    db.refresh(meeting)
+    return {
+        "meeting": _serialize(meeting),
+        "attendee_emails": [attendee.email for attendee in meeting.attendees],
+        "outlook_event_id": meeting.outlook_event_id,
+        "mailbox_org_event_uid": meeting.mailbox_org_event_uid,
+    }
+
+
 def list_recent_meetings(db: Session, *, limit: int = 20) -> list[dict[str, Any]]:
     """Instant calls, plus scheduled meetings whose time has already arrived
     - i.e. everything that's plausibly joinable right now."""
@@ -119,10 +236,11 @@ def list_recent_meetings(db: Session, *, limit: int = 20) -> list[dict[str, Any]
     rows = db.scalars(
         select(Meeting)
         .where(
+            Meeting.status != "cancelled",
             or_(
                 and_(Meeting.scheduled_at.is_(None), Meeting.created_at >= instant_cutoff),
                 and_(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at >= scheduled_lookback, Meeting.scheduled_at <= now),
-            )
+            ),
         )
         .order_by(Meeting.created_at.desc())
     ).all()
@@ -143,7 +261,7 @@ def list_upcoming_meetings(db: Session, *, limit: int = 20) -> list[dict[str, An
     now = datetime.now(timezone.utc)
     rows = db.scalars(
         select(Meeting)
-        .where(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at > now)
+        .where(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at > now, Meeting.status != "cancelled")
         .order_by(Meeting.scheduled_at.asc())
         .limit(limit)
     ).all()

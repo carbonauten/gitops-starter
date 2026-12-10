@@ -583,6 +583,19 @@ a {
   color: var(--primary);
 }
 
+.email-chip-input-wrapper .license-chip-list {
+  margin-bottom: 0.4rem;
+}
+
+.email-chip-input.is-invalid {
+  border-color: var(--danger, #dc2626);
+}
+
+.meeting-time-lines {
+  display: grid;
+  gap: 0.15rem;
+}
+
 .license-assign-row {
   display: flex;
   gap: 0.4rem;
@@ -2944,6 +2957,16 @@ a {
    fixed box - without this, the form (code input + submit button) was
    pushed entirely out of view with no way to scroll down to it. */
 .office-panel.strato-captcha-panel {
+  height: auto;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+/* MeetingScheduleModal's form (title/description/date/time/duration/
+   attendees/timezone) is similarly taller than a single iframe box. */
+.office-panel.meeting-schedule-panel {
   height: auto;
   max-height: 92vh;
   display: flex;

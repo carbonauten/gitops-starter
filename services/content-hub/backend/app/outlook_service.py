@@ -329,20 +329,21 @@ async def create_outlook_calendar_event(
     body_html: str,
     location: str,
     attendee_emails: list[str],
-) -> bool:
+) -> str | None:
     """Creates a real Outlook calendar event with attendees, so Microsoft
     sends them an actual invite - used by meeting_service's "Meeting planen"
-    flow when the organizer has Outlook connected. Returns False (rather
-    than raising) on any failure, since this is a value-add on top of the
-    always-available .ics download, not something that should block
-    scheduling a meeting."""
+    flow when the organizer has Outlook connected. Returns the created
+    Graph event's id (so a later edit/cancel can target the same event), or
+    None (rather than raising) on any failure, since this is a value-add on
+    top of the always-available .ics download, not something that should
+    block scheduling a meeting."""
     row = get_user_integration(db, user_id=user_id, provider="outlook")
     if not row or not row.calendar_enabled:
-        return False
+        return None
 
     token = await get_outlook_access_token(db, user_id=user_id)
     if not token:
-        return False
+        return None
 
     payload = {
         "subject": subject,
@@ -362,6 +363,81 @@ async def create_outlook_calendar_event(
         )
         if response.status_code not in (200, 201):
             logger.warning("Outlook create event failed: %s", response.text)
+            return None
+        return response.json().get("id")
+
+
+async def update_outlook_calendar_event(
+    db: Session,
+    *,
+    user_id: str,
+    event_id: str,
+    subject: str,
+    start: datetime,
+    end: datetime,
+    body_html: str,
+    location: str,
+    attendee_emails: list[str],
+) -> bool:
+    """Patches an existing Outlook event in place (same semantics as create:
+    never blocking, returns False on any failure) - used when a scheduled
+    meeting that already has an Outlook invite is edited."""
+    row = get_user_integration(db, user_id=user_id, provider="outlook")
+    if not row or not row.calendar_enabled:
+        return False
+
+    token = await get_outlook_access_token(db, user_id=user_id)
+    if not token:
+        return False
+
+    payload = {
+        "subject": subject,
+        "body": {"contentType": "HTML", "content": body_html},
+        "start": {"dateTime": start.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
+        "end": {"dateTime": end.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
+        "location": {"displayName": location},
+        "attendees": [
+            {"emailAddress": {"address": email}, "type": "required"} for email in attendee_emails
+        ],
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        response = await client.patch(
+            f"https://graph.microsoft.com/v1.0/me/events/{quote(event_id, safe='')}",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=payload,
+        )
+        if response.status_code not in (200, 201):
+            logger.warning("Outlook update event failed: %s", response.text)
+            return False
+    return True
+
+
+async def cancel_outlook_calendar_event(
+    db: Session,
+    *,
+    user_id: str,
+    event_id: str,
+    comment: str = "Das Meeting wurde abgesagt.",
+) -> bool:
+    """Cancels an existing Outlook event (Graph sends the cancellation mail
+    to attendees itself) - used when a scheduled meeting with an Outlook
+    invite is cancelled. Never blocking: returns False on any failure."""
+    row = get_user_integration(db, user_id=user_id, provider="outlook")
+    if not row or not row.calendar_enabled:
+        return False
+
+    token = await get_outlook_access_token(db, user_id=user_id)
+    if not token:
+        return False
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        response = await client.post(
+            f"https://graph.microsoft.com/v1.0/me/events/{quote(event_id, safe='')}/cancel",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"comment": comment},
+        )
+        if response.status_code not in (200, 202, 204):
+            logger.warning("Outlook cancel event failed: %s", response.text)
             return False
     return True
 

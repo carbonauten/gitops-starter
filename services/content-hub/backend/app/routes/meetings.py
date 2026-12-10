@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..database import Meeting, get_db
 from ..dependencies import get_current_user
 from ..meeting_service import (
     build_ics,
+    cancel_meeting,
     create_meeting,
     get_meeting,
     list_recent_meetings,
@@ -17,12 +18,33 @@ from ..meeting_service import (
     meeting_url,
     parse_attendee_emails,
     schedule_meeting,
+    set_meeting_external_ids,
+    update_meeting,
 )
-from ..mailbox_org_service import send_meeting_invite as send_mailbox_org_invite
-from ..outlook_service import create_outlook_calendar_event
-from ..schemas import MeetingCreateRequest, MeetingScheduleRequest
+from ..mailbox_org_service import (
+    cancel_meeting_invite as cancel_mailbox_org_invite,
+    send_meeting_invite as send_mailbox_org_invite,
+    update_meeting_invite as update_mailbox_org_invite,
+)
+from ..outlook_service import (
+    cancel_outlook_calendar_event,
+    create_outlook_calendar_event,
+    update_outlook_calendar_event,
+)
+from ..roles import ADMIN_ROLES
+from ..schemas import MeetingCreateRequest, MeetingScheduleRequest, MeetingUpdateRequest
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
+
+
+def _require_meeting_permission(meeting: Meeting, user: dict) -> None:
+    """Only the meeting's creator or an it_master may edit/cancel it."""
+    user_id = str(user.get("db_id") or user.get("id") or "")
+    if meeting.created_by_id and meeting.created_by_id == user_id:
+        return
+    if user.get("role") in ADMIN_ROLES:
+        return
+    raise HTTPException(status_code=403, detail="forbidden")
 
 
 @router.get("")
@@ -56,46 +78,165 @@ async def meetings_schedule(
     db: Session = Depends(get_db),
     user: dict = Depends(get_current_user),
 ) -> dict:
+    attendee_emails = parse_attendee_emails(payload.attendees)
     meeting = schedule_meeting(
         db,
         user=user,
         title=payload.title,
+        description=payload.description,
         scheduled_at=payload.scheduled_at,
         duration_minutes=payload.duration_minutes,
+        timezone_name=payload.timezone,
+        attendee_emails=attendee_emails,
     )
-    attendee_emails = parse_attendee_emails(payload.attendees)
 
     outlook_invited = False
     mailbox_org_invited = False
     if attendee_emails:
         row = get_meeting(db, meeting_id=meeting["id"])
         end_at = payload.scheduled_at + timedelta(minutes=payload.duration_minutes)
-        outlook_invited = await create_outlook_calendar_event(
+        room_url = meeting_url(row.room_name)
+        outlook_event_id = await create_outlook_calendar_event(
             db,
             user_id=str(user.get("db_id") or ""),
             subject=meeting["title"],
             start=payload.scheduled_at,
             end=end_at,
-            body_html=f'<p>Jitsi-Meeting beitreten: <a href="{meeting_url(row.room_name)}">{meeting_url(row.room_name)}</a></p>',
-            location=meeting_url(row.room_name),
+            body_html=f'<p>Jitsi-Meeting beitreten: <a href="{room_url}">{room_url}</a></p>',
+            location=room_url,
             attendee_emails=attendee_emails,
         )
-        mailbox_org_invited = send_mailbox_org_invite(
+        outlook_invited = bool(outlook_event_id)
+        mailbox_org_invited, mailbox_org_event_uid = send_mailbox_org_invite(
             db,
             user_id=str(user.get("db_id") or ""),
             organizer_name=str(user.get("name") or "User"),
             title=meeting["title"],
             start=payload.scheduled_at,
             end=end_at,
-            meeting_url=meeting_url(row.room_name),
+            meeting_url=room_url,
             attendee_emails=attendee_emails,
         )
+        if outlook_event_id or mailbox_org_event_uid:
+            set_meeting_external_ids(
+                db,
+                meeting_id=meeting["id"],
+                outlook_event_id=outlook_event_id,
+                mailbox_org_event_uid=mailbox_org_event_uid,
+            )
 
     return {
         "meeting": meeting,
         "attendee_emails": attendee_emails,
         "outlook_invited": outlook_invited,
         "mailbox_org_invited": mailbox_org_invited,
+    }
+
+
+@router.patch("/{meeting_id}")
+async def meetings_update(
+    meeting_id: str,
+    payload: MeetingUpdateRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    row = get_meeting(db, meeting_id=meeting_id)
+    _require_meeting_permission(row, user)
+
+    attendee_emails = parse_attendee_emails(payload.attendees) if payload.attendees is not None else None
+    result = update_meeting(
+        db,
+        meeting_id=meeting_id,
+        title=payload.title,
+        description=payload.description,
+        scheduled_at=payload.scheduled_at,
+        duration_minutes=payload.duration_minutes,
+        timezone_name=payload.timezone,
+        attendee_emails=attendee_emails,
+    )
+
+    meeting = result["meeting"]
+    current_attendees = result["attendee_emails"]
+
+    outlook_updated = False
+    mailbox_org_updated = False
+    if meeting["scheduled_at"] and (result["outlook_event_id"] or result["mailbox_org_event_uid"]):
+        start_at = datetime.fromisoformat(meeting["scheduled_at"])
+        end_at = start_at + timedelta(minutes=meeting["duration_minutes"])
+        room_url = meeting_url(meeting["room_name"])
+        if result["outlook_event_id"]:
+            outlook_updated = await update_outlook_calendar_event(
+                db,
+                user_id=str(user.get("db_id") or ""),
+                event_id=result["outlook_event_id"],
+                subject=meeting["title"],
+                start=start_at,
+                end=end_at,
+                body_html=f'<p>Jitsi-Meeting beitreten: <a href="{room_url}">{room_url}</a></p>',
+                location=room_url,
+                attendee_emails=current_attendees,
+            )
+        if result["mailbox_org_event_uid"]:
+            mailbox_org_updated = update_mailbox_org_invite(
+                db,
+                user_id=str(user.get("db_id") or ""),
+                uid=result["mailbox_org_event_uid"],
+                organizer_name=str(user.get("name") or "User"),
+                title=meeting["title"],
+                start=start_at,
+                end=end_at,
+                meeting_url=room_url,
+                attendee_emails=current_attendees,
+            )
+
+    return {
+        "meeting": meeting,
+        "attendee_emails": current_attendees,
+        "outlook_updated": outlook_updated,
+        "mailbox_org_updated": mailbox_org_updated,
+    }
+
+
+@router.post("/{meeting_id}/cancel")
+async def meetings_cancel(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    row = get_meeting(db, meeting_id=meeting_id)
+    _require_meeting_permission(row, user)
+
+    result = cancel_meeting(db, meeting_id=meeting_id)
+    meeting = result["meeting"]
+    attendee_emails = result["attendee_emails"]
+
+    outlook_cancelled = False
+    mailbox_org_cancelled = False
+    if result["outlook_event_id"]:
+        outlook_cancelled = await cancel_outlook_calendar_event(
+            db,
+            user_id=str(user.get("db_id") or ""),
+            event_id=result["outlook_event_id"],
+        )
+    if result["mailbox_org_event_uid"] and meeting["scheduled_at"]:
+        start_at = datetime.fromisoformat(meeting["scheduled_at"])
+        end_at = start_at + timedelta(minutes=meeting["duration_minutes"])
+        mailbox_org_cancelled = cancel_mailbox_org_invite(
+            db,
+            user_id=str(user.get("db_id") or ""),
+            uid=result["mailbox_org_event_uid"],
+            organizer_name=str(user.get("name") or "User"),
+            title=meeting["title"],
+            start=start_at,
+            end=end_at,
+            meeting_url=meeting_url(meeting["room_name"]),
+            attendee_emails=attendee_emails,
+        )
+
+    return {
+        "meeting": meeting,
+        "outlook_cancelled": outlook_cancelled,
+        "mailbox_org_cancelled": mailbox_org_cancelled,
     }
 
 

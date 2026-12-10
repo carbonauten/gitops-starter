@@ -118,6 +118,10 @@ def discover_calendar_url(base_url: str, *, username: str, password: str) -> str
 
 
 def create_event(calendar_url: str, *, username: str, password: str, ics: bytes, uid: str | None = None) -> bool:
+    """PUTs an .ics to ``{calendar_url}/{uid}.ics``. CalDAV PUT is idempotent
+    on the target URL, so calling this again with the *same* uid (and an
+    updated ``ics`` body, e.g. a bumped SEQUENCE) overwrites the existing
+    event in place - there is no separate "update" verb needed."""
     event_uid = uid or f"{uuid.uuid4()}"
     target = f"{calendar_url.rstrip('/')}/{event_uid}.ics"
     try:
@@ -132,3 +136,20 @@ def create_event(calendar_url: str, *, username: str, password: str, ics: bytes,
         logger.warning("CalDAV PUT failed for %s: %s", target, exc)
         return False
     return response.status_code in (200, 201, 204)
+
+
+def delete_event(calendar_url: str, *, username: str, password: str, uid: str) -> bool:
+    """Deletes the event previously PUT at ``{calendar_url}/{uid}.ics``.
+    A 404 counts as success - the event is already gone, which is the
+    desired end state either way."""
+    target = f"{calendar_url.rstrip('/')}/{uid}.ics"
+    try:
+        response = httpx.delete(
+            target,
+            auth=(username, password),
+            timeout=15.0,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("CalDAV DELETE failed for %s: %s", target, exc)
+        return False
+    return response.status_code in (200, 204, 404)

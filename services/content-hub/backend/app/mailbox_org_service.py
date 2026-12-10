@@ -134,6 +134,7 @@ def _build_invite_ics(
     organizer_email: str,
     organizer_name: str,
     attendee_emails: list[str],
+    sequence: int = 0,
 ) -> bytes:
     lines = [
         "BEGIN:VCALENDAR",
@@ -143,6 +144,7 @@ def _build_invite_ics(
         f"METHOD:{method}",
         "BEGIN:VEVENT",
         f"UID:{uid}",
+        f"SEQUENCE:{sequence}",
         f"DTSTAMP:{_ics_datetime(datetime.now(timezone.utc))}",
         f"DTSTART:{_ics_datetime(start)}",
         f"DTEND:{_ics_datetime(end)}",
@@ -200,20 +202,22 @@ def send_meeting_invite(
     end: datetime,
     meeting_url: str,
     attendee_emails: list[str],
-) -> bool:
+) -> tuple[bool, str | None]:
     """Puts the event on the organizer's own mailbox.org calendar (CalDAV)
     and, if that account is connected and there are attendees, emails them a
     standards-based calendar invite (.ics with METHOD:REQUEST) via the same
     account's SMTP - CalDAV alone doesn't guarantee the server emails
-    attendees for you, so this is the reliable path. Returns whether the
-    attendee invite email went out; the CalDAV write is best-effort and
-    doesn't affect the return value."""
+    attendees for you, so this is the reliable path. Returns (invited, uid):
+    whether the attendee invite email went out, and the ICS UID used (the
+    caller should persist it so a later edit/cancel reuses the same event -
+    the CalDAV write itself is best-effort and doesn't affect either return
+    value)."""
     row = get_user_integration(db, user_id=user_id, provider=PROVIDER)
     if not row or not row.calendar_enabled:
-        return False
+        return False, None
     password = read_user_access_token(row)
     if not password:
-        return False
+        return False, None
     username = row.account_label
 
     uid = f"{uuid.uuid4()}@elphen"
@@ -239,7 +243,7 @@ def send_meeting_invite(
         logger.warning("mailbox.org CalDAV calendar discovery failed for %s", username)
 
     if not attendee_emails:
-        return False
+        return False, uid
 
     invite_ics = _build_invite_ics(
         uid=uid,
@@ -253,7 +257,7 @@ def send_meeting_invite(
         organizer_name=organizer_name,
         attendee_emails=attendee_emails,
     )
-    return _send_invite_email(
+    invited = _send_invite_email(
         username=username,
         password=password,
         organizer_name=organizer_name,
@@ -261,4 +265,138 @@ def send_meeting_invite(
         subject=f"Einladung: {title}",
         body_text=description,
         ics=invite_ics,
+    )
+    return invited, uid
+
+
+def update_meeting_invite(
+    db: Session,
+    *,
+    user_id: str,
+    uid: str,
+    organizer_name: str,
+    title: str,
+    start: datetime,
+    end: datetime,
+    meeting_url: str,
+    attendee_emails: list[str],
+) -> bool:
+    """Re-sends the invite for an already-scheduled meeting: same stored
+    ``uid``, SEQUENCE bumped to 1 (simplified - this app only ever updates a
+    meeting once worth tracking, so no further per-edit sequence counter is
+    kept), "Aktualisiert:" subject prefix. Updates the organizer's own
+    mailbox.org CalDAV copy too (a PUT with the same uid overwrites it).
+    Never blocking: returns False on any failure/no connection."""
+    row = get_user_integration(db, user_id=user_id, provider=PROVIDER)
+    if not row or not row.calendar_enabled:
+        return False
+    password = read_user_access_token(row)
+    if not password:
+        return False
+    username = row.account_label
+
+    description = f"Meeting beitreten: {meeting_url}"
+
+    calendar_url = caldav_client.discover_calendar_url(CALDAV_BASE, username=username, password=password)
+    if calendar_url:
+        own_copy = _build_invite_ics(
+            uid=uid,
+            method="PUBLISH",
+            title=title,
+            start=start,
+            end=end,
+            location=meeting_url,
+            description=description,
+            organizer_email=username,
+            organizer_name=organizer_name,
+            attendee_emails=attendee_emails,
+            sequence=1,
+        )
+        if not caldav_client.create_event(calendar_url, username=username, password=password, ics=own_copy, uid=uid):
+            logger.warning("mailbox.org CalDAV event update failed for %s", username)
+    else:
+        logger.warning("mailbox.org CalDAV calendar discovery failed for %s", username)
+
+    if not attendee_emails:
+        return False
+
+    invite_ics = _build_invite_ics(
+        uid=uid,
+        method="REQUEST",
+        title=title,
+        start=start,
+        end=end,
+        location=meeting_url,
+        description=description,
+        organizer_email=username,
+        organizer_name=organizer_name,
+        attendee_emails=attendee_emails,
+        sequence=1,
+    )
+    return _send_invite_email(
+        username=username,
+        password=password,
+        organizer_name=organizer_name,
+        attendee_emails=attendee_emails,
+        subject=f"Aktualisiert: {title}",
+        body_text=description,
+        ics=invite_ics,
+    )
+
+
+def cancel_meeting_invite(
+    db: Session,
+    *,
+    user_id: str,
+    uid: str,
+    organizer_name: str,
+    title: str,
+    start: datetime,
+    end: datetime,
+    meeting_url: str,
+    attendee_emails: list[str],
+) -> bool:
+    """Removes the organizer's own mailbox.org CalDAV copy and, if there are
+    attendees, emails them a METHOD:CANCEL ICS. Never blocking: returns
+    False on any failure/no connection."""
+    row = get_user_integration(db, user_id=user_id, provider=PROVIDER)
+    if not row or not row.calendar_enabled:
+        return False
+    password = read_user_access_token(row)
+    if not password:
+        return False
+    username = row.account_label
+
+    calendar_url = caldav_client.discover_calendar_url(CALDAV_BASE, username=username, password=password)
+    if calendar_url:
+        if not caldav_client.delete_event(calendar_url, username=username, password=password, uid=uid):
+            logger.warning("mailbox.org CalDAV event deletion failed for %s", username)
+    else:
+        logger.warning("mailbox.org CalDAV calendar discovery failed for %s", username)
+
+    if not attendee_emails:
+        return False
+
+    description = f"Das Meeting wurde abgesagt: {meeting_url}"
+    cancel_ics = _build_invite_ics(
+        uid=uid,
+        method="CANCEL",
+        title=title,
+        start=start,
+        end=end,
+        location=meeting_url,
+        description=description,
+        organizer_email=username,
+        organizer_name=organizer_name,
+        attendee_emails=attendee_emails,
+        sequence=1,
+    )
+    return _send_invite_email(
+        username=username,
+        password=password,
+        organizer_name=organizer_name,
+        attendee_emails=attendee_emails,
+        subject=f"Abgesagt: {title}",
+        body_text=description,
+        ics=cancel_ics,
     )
