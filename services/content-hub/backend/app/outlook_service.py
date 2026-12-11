@@ -319,6 +319,29 @@ async def fetch_outlook_calendar_events(
     return events
 
 
+def _build_graph_event_payload(
+    *,
+    subject: str,
+    body_html: str,
+    start: datetime,
+    end: datetime,
+    location: str,
+    attendee_emails: list[str],
+) -> dict[str, Any]:
+    """Builds the Graph event payload shared by create and update - kept in
+    one place so the two can't silently drift apart."""
+    return {
+        "subject": subject,
+        "body": {"contentType": "HTML", "content": body_html},
+        "start": {"dateTime": start.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
+        "end": {"dateTime": end.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
+        "location": {"displayName": location},
+        "attendees": [
+            {"emailAddress": {"address": email}, "type": "required"} for email in attendee_emails
+        ],
+    }
+
+
 async def create_outlook_calendar_event(
     db: Session,
     *,
@@ -345,16 +368,14 @@ async def create_outlook_calendar_event(
     if not token:
         return None
 
-    payload = {
-        "subject": subject,
-        "body": {"contentType": "HTML", "content": body_html},
-        "start": {"dateTime": start.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
-        "end": {"dateTime": end.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
-        "location": {"displayName": location},
-        "attendees": [
-            {"emailAddress": {"address": email}, "type": "required"} for email in attendee_emails
-        ],
-    }
+    payload = _build_graph_event_payload(
+        subject=subject,
+        body_html=body_html,
+        start=start,
+        end=end,
+        location=location,
+        attendee_emails=attendee_emails,
+    )
     async with httpx.AsyncClient(timeout=20.0) as client:
         response = await client.post(
             "https://graph.microsoft.com/v1.0/me/events",
@@ -390,16 +411,14 @@ async def update_outlook_calendar_event(
     if not token:
         return False
 
-    payload = {
-        "subject": subject,
-        "body": {"contentType": "HTML", "content": body_html},
-        "start": {"dateTime": start.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
-        "end": {"dateTime": end.astimezone(timezone.utc).isoformat(), "timeZone": "UTC"},
-        "location": {"displayName": location},
-        "attendees": [
-            {"emailAddress": {"address": email}, "type": "required"} for email in attendee_emails
-        ],
-    }
+    payload = _build_graph_event_payload(
+        subject=subject,
+        body_html=body_html,
+        start=start,
+        end=end,
+        location=location,
+        attendee_emails=attendee_emails,
+    )
     async with httpx.AsyncClient(timeout=20.0) as client:
         response = await client.patch(
             f"https://graph.microsoft.com/v1.0/me/events/{quote(event_id, safe='')}",

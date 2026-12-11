@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+# RFC 5321 caps a full email address at 320 characters; capping each
+# attendee entry at that length (and the list itself to a sane size below)
+# replaces the bound the old free-text `attendees: str = Field(max_length=...)`
+# used to give for free before it became a `list[str]`.
+AttendeeEmail = Annotated[str, StringConstraints(max_length=320)]
 
 
 class ArticleCreate(BaseModel):
@@ -53,7 +59,7 @@ class MeetingScheduleRequest(BaseModel):
     scheduled_at: datetime
     duration_minutes: int = Field(default=30, ge=5, le=480)
     timezone: str = Field(default="UTC", max_length=64)
-    attendees: list[str] = Field(default_factory=list)
+    attendees: list[AttendeeEmail] = Field(default_factory=list, max_length=50)
 
 
 class MeetingUpdateRequest(BaseModel):
@@ -62,7 +68,7 @@ class MeetingUpdateRequest(BaseModel):
     scheduled_at: Optional[datetime] = None
     duration_minutes: Optional[int] = Field(default=None, ge=5, le=480)
     timezone: Optional[str] = Field(default=None, max_length=64)
-    attendees: Optional[list[str]] = None
+    attendees: Optional[list[AttendeeEmail]] = Field(default=None, max_length=50)
 
 
 class ArticleUpdate(BaseModel):

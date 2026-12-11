@@ -23,6 +23,7 @@ from ..meeting_service import (
 )
 from ..mailbox_org_service import (
     cancel_meeting_invite as cancel_mailbox_org_invite,
+    notify_removed_attendees as notify_removed_mailbox_org_attendees,
     send_meeting_invite as send_mailbox_org_invite,
     update_meeting_invite as update_mailbox_org_invite,
 )
@@ -157,36 +158,100 @@ async def meetings_update(
 
     meeting = result["meeting"]
     current_attendees = result["attendee_emails"]
+    removed_attendees = result["removed_attendees"]
 
     outlook_updated = False
     mailbox_org_updated = False
-    if meeting["scheduled_at"] and (result["outlook_event_id"] or result["mailbox_org_event_uid"]):
+    new_outlook_event_id: str | None = None
+    new_mailbox_org_event_uid: str | None = None
+
+    if meeting["scheduled_at"]:
         start_at = datetime.fromisoformat(meeting["scheduled_at"])
         end_at = start_at + timedelta(minutes=meeting["duration_minutes"])
         room_url = meeting_url(meeting["room_name"])
+        body_html = f'<p>Jitsi-Meeting beitreten: <a href="{room_url}">{room_url}</a></p>'
+        organizer_name = str(user.get("name") or "User")
+        user_id = str(user.get("db_id") or "")
+
         if result["outlook_event_id"]:
             outlook_updated = await update_outlook_calendar_event(
                 db,
-                user_id=str(user.get("db_id") or ""),
+                user_id=user_id,
                 event_id=result["outlook_event_id"],
                 subject=meeting["title"],
                 start=start_at,
                 end=end_at,
-                body_html=f'<p>Jitsi-Meeting beitreten: <a href="{room_url}">{room_url}</a></p>',
+                body_html=body_html,
                 location=room_url,
                 attendee_emails=current_attendees,
             )
+        elif current_attendees:
+            # No Outlook event yet - this edit may be the one that adds the
+            # meeting's first attendees, so create (not update) the event,
+            # same as meetings_schedule does on first scheduling.
+            new_outlook_event_id = await create_outlook_calendar_event(
+                db,
+                user_id=user_id,
+                subject=meeting["title"],
+                start=start_at,
+                end=end_at,
+                body_html=body_html,
+                location=room_url,
+                attendee_emails=current_attendees,
+            )
+            outlook_updated = bool(new_outlook_event_id)
+
         if result["mailbox_org_event_uid"]:
             mailbox_org_updated = update_mailbox_org_invite(
                 db,
-                user_id=str(user.get("db_id") or ""),
+                user_id=user_id,
                 uid=result["mailbox_org_event_uid"],
-                organizer_name=str(user.get("name") or "User"),
+                organizer_name=organizer_name,
                 title=meeting["title"],
                 start=start_at,
                 end=end_at,
                 meeting_url=room_url,
                 attendee_emails=current_attendees,
+            )
+        elif current_attendees:
+            # Same situation as Outlook above, mirrored for mailbox.org: no
+            # invite exists yet, so this is a create, not an update.
+            mailbox_org_updated, new_mailbox_org_event_uid = send_mailbox_org_invite(
+                db,
+                user_id=user_id,
+                organizer_name=organizer_name,
+                title=meeting["title"],
+                start=start_at,
+                end=end_at,
+                meeting_url=room_url,
+                attendee_emails=current_attendees,
+            )
+
+        if new_outlook_event_id or new_mailbox_org_event_uid:
+            set_meeting_external_ids(
+                db,
+                meeting_id=meeting_id,
+                outlook_event_id=new_outlook_event_id,
+                mailbox_org_event_uid=new_mailbox_org_event_uid,
+            )
+
+        # Outlook attendees who were removed are notified automatically by
+        # Graph itself when update_outlook_calendar_event's PATCH above drops
+        # them from the attendee list - no extra call needed there. The
+        # mailbox.org/CalDAV path has no equivalent built-in notification, so
+        # removed attendees need an explicit cancel notice here (as long as
+        # an invite for this meeting was actually sent before).
+        if removed_attendees and result["mailbox_org_event_uid"]:
+            notify_removed_mailbox_org_attendees(
+                db,
+                user_id=user_id,
+                uid=result["mailbox_org_event_uid"],
+                organizer_name=organizer_name,
+                title=meeting["title"],
+                start=start_at,
+                end=end_at,
+                meeting_url=room_url,
+                removed_emails=removed_attendees,
             )
 
     return {

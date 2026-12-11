@@ -40,8 +40,15 @@ function timezoneOffsetMs(date: Date, timeZone: string): number {
  * thinking in `timeZone`, returns the matching UTC ISO instant. */
 export function zonedDateTimeToIso(dateStr: string, timeStr: string, timeZone: string): string {
   const naiveUtc = new Date(`${dateStr}T${timeStr}:00Z`);
-  const offsetMs = timezoneOffsetMs(naiveUtc, timeZone);
-  return new Date(naiveUtc.getTime() - offsetMs).toISOString();
+  // Two-pass offset lookup (same trick as date-fns-tz's zonedTimeToUtc): the
+  // zone's offset read at `naiveUtc` is the offset at the WRONG instant, so
+  // right around a DST transition it can land on the wrong side of it and
+  // be off by exactly one hour. Re-reading the offset at a first-pass guess
+  // and applying that instead converges on the correct instant.
+  const offset1 = timezoneOffsetMs(naiveUtc, timeZone);
+  const guess = new Date(naiveUtc.getTime() - offset1);
+  const offset2 = timezoneOffsetMs(guess, timeZone);
+  return new Date(naiveUtc.getTime() - offset2).toISOString();
 }
 
 export function browserTimezone(): string {
