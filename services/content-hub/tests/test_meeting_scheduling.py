@@ -247,6 +247,52 @@ def test_cancel_meeting_fails_when_already_cancelled(db_session):
     assert exc_info.value.detail == "already_cancelled"
 
 
+# --- attendee list caps (schemas.py) ----------------------------------------
+
+
+def test_meeting_schedule_request_rejects_too_many_attendees():
+    from pydantic import ValidationError
+
+    from app.schemas import MeetingScheduleRequest
+
+    with pytest.raises(ValidationError):
+        MeetingScheduleRequest(
+            scheduled_at=datetime.now(timezone.utc) + timedelta(days=1),
+            attendees=[f"person{i}@example.com" for i in range(51)],
+        )
+
+
+def test_meeting_schedule_request_accepts_attendee_list_at_the_cap():
+    from app.schemas import MeetingScheduleRequest
+
+    request = MeetingScheduleRequest(
+        scheduled_at=datetime.now(timezone.utc) + timedelta(days=1),
+        attendees=[f"person{i}@example.com" for i in range(50)],
+    )
+    assert len(request.attendees) == 50
+
+
+def test_meeting_schedule_request_rejects_oversized_attendee_email():
+    from pydantic import ValidationError
+
+    from app.schemas import MeetingScheduleRequest
+
+    with pytest.raises(ValidationError):
+        MeetingScheduleRequest(
+            scheduled_at=datetime.now(timezone.utc) + timedelta(days=1),
+            attendees=["a" * 310 + "@example.com"],  # over the 320-char RFC 5321 cap
+        )
+
+
+def test_meeting_update_request_rejects_too_many_attendees():
+    from pydantic import ValidationError
+
+    from app.schemas import MeetingUpdateRequest
+
+    with pytest.raises(ValidationError):
+        MeetingUpdateRequest(attendees=[f"person{i}@example.com" for i in range(51)])
+
+
 def test_cancel_meeting_fails_once_started(db_session):
     user = {"db_id": "user-1", "name": "Mike"}
     past = datetime.now(timezone.utc) - timedelta(minutes=5)

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
 
 
 def _seed_distinct_user(email: str, role: str = "editor") -> None:
@@ -220,3 +221,204 @@ def test_it_master_can_cancel_other_users_meeting(client, monkeypatch):
     assert response.status_code == 200
     assert response.json()["meeting"]["status"] == "cancelled"
     get_settings.cache_clear()
+
+
+# --- invite sync on edit (review findings follow-up) ------------------------
+
+
+def _set_external_ids(*, meeting_id: str, outlook_event_id=None, mailbox_org_event_uid=None) -> None:
+    from app.database import _SessionLocal
+    from app.meeting_service import set_meeting_external_ids
+
+    db = _SessionLocal()
+    try:
+        set_meeting_external_ids(
+            db,
+            meeting_id=meeting_id,
+            outlook_event_id=outlook_event_id,
+            mailbox_org_event_uid=mailbox_org_event_uid,
+        )
+    finally:
+        db.close()
+
+
+def test_adding_first_attendees_creates_invites_not_updates(auth_client):
+    """Regression test for the bug where editing a previously attendee-less
+    meeting to add its first attendees never invited anyone: the PATCH
+    handler only ever called the update_* functions, never create_*."""
+    meeting = _schedule(auth_client, title="No attendees yet", attendees=[])
+
+    with (
+        patch(
+            "app.routes.meetings.create_outlook_calendar_event",
+            new=AsyncMock(return_value="outlook-evt-1"),
+        ) as create_outlook,
+        patch(
+            "app.routes.meetings.update_outlook_calendar_event",
+            new=AsyncMock(return_value=True),
+        ) as update_outlook,
+        patch(
+            "app.routes.meetings.send_mailbox_org_invite",
+            return_value=(True, "mbx-uid-1"),
+        ) as send_mailbox,
+        patch(
+            "app.routes.meetings.update_mailbox_org_invite",
+            return_value=True,
+        ) as update_mailbox,
+    ):
+        response = auth_client.patch(
+            f"/api/meetings/{meeting['id']}",
+            json={"attendees": ["anna@example.com"]},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["attendee_emails"] == ["anna@example.com"]
+    assert payload["outlook_updated"] is True
+    assert payload["mailbox_org_updated"] is True
+
+    create_outlook.assert_called_once()
+    update_outlook.assert_not_called()
+    send_mailbox.assert_called_once()
+    update_mailbox.assert_not_called()
+
+    # the newly-returned ids must be persisted so a later edit updates the
+    # same event instead of creating yet another one.
+    from app.database import _SessionLocal
+    from app.meeting_service import get_meeting
+
+    db = _SessionLocal()
+    try:
+        row = get_meeting(db, meeting_id=meeting["id"])
+        assert row.outlook_event_id == "outlook-evt-1"
+        assert row.mailbox_org_event_uid == "mbx-uid-1"
+    finally:
+        db.close()
+
+
+def test_editing_meeting_with_existing_invite_updates_not_creates(auth_client):
+    """Companion to the above: once an invite already exists, editing the
+    meeting must keep calling update_*, not switch to create_*."""
+    meeting = _schedule(auth_client, title="Has invite", attendees=["anna@example.com"])
+    _set_external_ids(
+        meeting_id=meeting["id"], outlook_event_id="outlook-evt-0", mailbox_org_event_uid="mbx-uid-0"
+    )
+
+    with (
+        patch(
+            "app.routes.meetings.create_outlook_calendar_event",
+            new=AsyncMock(return_value="outlook-evt-should-not-be-used"),
+        ) as create_outlook,
+        patch(
+            "app.routes.meetings.update_outlook_calendar_event",
+            new=AsyncMock(return_value=True),
+        ) as update_outlook,
+        patch(
+            "app.routes.meetings.send_mailbox_org_invite",
+            return_value=(True, "mbx-uid-should-not-be-used"),
+        ) as send_mailbox,
+        patch(
+            "app.routes.meetings.update_mailbox_org_invite",
+            return_value=True,
+        ) as update_mailbox,
+    ):
+        response = auth_client.patch(
+            f"/api/meetings/{meeting['id']}",
+            json={"attendees": ["anna@example.com", "ben@example.com"]},
+        )
+
+    assert response.status_code == 200
+    create_outlook.assert_not_called()
+    update_outlook.assert_called_once()
+    send_mailbox.assert_not_called()
+    update_mailbox.assert_called_once()
+
+
+def test_removing_attendee_notifies_removed_mailbox_org_attendee(auth_client):
+    """Regression test for update_meeting's removed_attendees being computed
+    but never used: mailbox.org/CalDAV has no attendee-diff notification of
+    its own like Graph does, so the removed attendee must get an explicit
+    cancel notice."""
+    meeting = _schedule(auth_client, title="Dropping someone", attendees=["anna@example.com", "ben@example.com"])
+    _set_external_ids(meeting_id=meeting["id"], mailbox_org_event_uid="mbx-uid-existing")
+
+    with (
+        patch(
+            "app.routes.meetings.create_outlook_calendar_event",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "app.routes.meetings.send_mailbox_org_invite",
+            return_value=(False, None),
+        ),
+        patch(
+            "app.routes.meetings.update_mailbox_org_invite",
+            return_value=True,
+        ) as update_mailbox,
+        patch(
+            "app.routes.meetings.notify_removed_mailbox_org_attendees",
+            return_value=True,
+        ) as notify_removed,
+    ):
+        response = auth_client.patch(
+            f"/api/meetings/{meeting['id']}",
+            json={"attendees": ["anna@example.com"]},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["attendee_emails"] == ["anna@example.com"]
+
+    update_mailbox.assert_called_once()
+    assert update_mailbox.call_args.kwargs["attendee_emails"] == ["anna@example.com"]
+
+    notify_removed.assert_called_once()
+    assert notify_removed.call_args.kwargs["uid"] == "mbx-uid-existing"
+    assert notify_removed.call_args.kwargs["removed_emails"] == ["ben@example.com"]
+
+
+def test_removing_attendee_skips_notice_when_no_mailbox_org_invite_exists(auth_client):
+    """No mailbox.org invite was ever sent for this meeting, so there's
+    nobody to notify - the new call must not fire."""
+    meeting = _schedule(auth_client, title="Never invited via mailbox.org", attendees=["anna@example.com"])
+
+    with (
+        patch(
+            "app.routes.meetings.create_outlook_calendar_event",
+            new=AsyncMock(return_value=None),
+        ),
+        patch("app.routes.meetings.send_mailbox_org_invite", return_value=(False, None)),
+        patch(
+            "app.routes.meetings.notify_removed_mailbox_org_attendees",
+            return_value=True,
+        ) as notify_removed,
+    ):
+        response = auth_client.patch(
+            f"/api/meetings/{meeting['id']}",
+            json={"attendees": []},
+        )
+
+    assert response.status_code == 200
+    notify_removed.assert_not_called()
+
+
+def test_schedule_meeting_rejects_oversized_attendee_list(auth_client):
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    response = auth_client.post(
+        "/api/meetings/schedule",
+        json={
+            "title": "Too many people",
+            "scheduled_at": future,
+            "duration_minutes": 30,
+            "attendees": [f"person{i}@example.com" for i in range(51)],
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_update_meeting_rejects_oversized_attendee_list(auth_client):
+    meeting = _schedule(auth_client, title="x")
+    response = auth_client.patch(
+        f"/api/meetings/{meeting['id']}",
+        json={"attendees": [f"person{i}@example.com" for i in range(51)]},
+    )
+    assert response.status_code == 422

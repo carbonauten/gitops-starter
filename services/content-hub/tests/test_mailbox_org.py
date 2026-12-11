@@ -291,3 +291,127 @@ def test_send_meeting_invite_without_attendees_only_writes_calendar(db_session, 
     assert invited is False
     assert uid
     assert create_event_calls == [1]
+
+
+# --- cancel_meeting_invite / notify_removed_attendees -----------------------
+
+
+class _FakeSmtp:
+    """Records every message handed to send_message, across every
+    instantiation - a module-level sent list keeps it simple across the
+    tests below that each create their own instance."""
+
+    sent: list = []
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def starttls(self):
+        pass
+
+    def login(self, user, password):
+        pass
+
+    def send_message(self, message):
+        _FakeSmtp.sent.append(message)
+
+
+def _connect_and_stub(db_session, monkeypatch, *, delete_ok: bool = True):
+    _FakeSmtp.sent = []
+    monkeypatch.setattr(mailbox_org_service, "test_connection", lambda **kwargs: None)
+    mailbox_org_service.connect_mailbox_org(db_session, user_id="u1", email="anna@mailbox.org", password="app-pass")
+    monkeypatch.setattr(caldav_client, "discover_calendar_url", lambda *a, **kw: "https://dav.mailbox.org/cal/")
+    delete_calls = []
+    monkeypatch.setattr(
+        caldav_client, "delete_event", lambda *a, **kw: delete_calls.append(1) or delete_ok
+    )
+    monkeypatch.setattr(mailbox_org_service.smtplib, "SMTP", _FakeSmtp)
+    return delete_calls
+
+
+def test_cancel_meeting_invite_deletes_caldav_copy_and_notifies_all_attendees(db_session, monkeypatch):
+    delete_calls = _connect_and_stub(db_session, monkeypatch)
+
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    ok = mailbox_org_service.cancel_meeting_invite(
+        db_session,
+        user_id="u1",
+        uid="event-1@elphen",
+        organizer_name="Anna",
+        title="Cancelled sync",
+        start=start,
+        end=start + timedelta(hours=1),
+        meeting_url="https://meet.jit.si/carbonauten-x",
+        attendee_emails=["anna2@example.com", "ben@example.com"],
+    )
+    assert ok is True
+    assert delete_calls == [1]
+    assert len(_FakeSmtp.sent) == 1
+    assert _FakeSmtp.sent[0]["To"] == "anna2@example.com, ben@example.com"
+    assert "METHOD:CANCEL" in _FakeSmtp.sent[0].get_payload()[1].get_payload(decode=True).decode()
+
+
+def test_notify_removed_attendees_sends_cancel_only_to_removed_without_deleting_caldav(db_session, monkeypatch):
+    """Core of the fix for update_meeting's unused removed_attendees: a
+    removed attendee gets a CANCEL notice, but unlike a full
+    cancel_meeting_invite, the organizer's shared CalDAV copy of the event
+    is left alone since the meeting still exists for who remains."""
+    delete_calls = _connect_and_stub(db_session, monkeypatch)
+
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    ok = mailbox_org_service.notify_removed_attendees(
+        db_session,
+        user_id="u1",
+        uid="event-1@elphen",
+        organizer_name="Anna",
+        title="Still happening",
+        start=start,
+        end=start + timedelta(hours=1),
+        meeting_url="https://meet.jit.si/carbonauten-x",
+        removed_emails=["dropped@example.com"],
+    )
+    assert ok is True
+    assert delete_calls == []  # the shared event itself must not be deleted
+    assert len(_FakeSmtp.sent) == 1
+    assert _FakeSmtp.sent[0]["To"] == "dropped@example.com"
+    assert _FakeSmtp.sent[0]["Subject"] == "Abgesagt: Still happening"
+
+
+def test_notify_removed_attendees_false_when_nobody_removed(db_session, monkeypatch):
+    _connect_and_stub(db_session, monkeypatch)
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    ok = mailbox_org_service.notify_removed_attendees(
+        db_session,
+        user_id="u1",
+        uid="event-1@elphen",
+        organizer_name="Anna",
+        title="x",
+        start=start,
+        end=start + timedelta(hours=1),
+        meeting_url="https://meet.jit.si/carbonauten-x",
+        removed_emails=[],
+    )
+    assert ok is False
+    assert _FakeSmtp.sent == []
+
+
+def test_notify_removed_attendees_false_when_not_connected(db_session):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    ok = mailbox_org_service.notify_removed_attendees(
+        db_session,
+        user_id="nobody",
+        uid="event-1@elphen",
+        organizer_name="Anna",
+        title="x",
+        start=start,
+        end=start + timedelta(hours=1),
+        meeting_url="https://meet.jit.si/carbonauten-x",
+        removed_emails=["a@example.com"],
+    )
+    assert ok is False

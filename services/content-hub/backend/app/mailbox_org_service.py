@@ -344,6 +344,52 @@ def update_meeting_invite(
     )
 
 
+def _send_cancel_notice(
+    *,
+    username: str,
+    password: str,
+    uid: str,
+    organizer_name: str,
+    title: str,
+    start: datetime,
+    end: datetime,
+    meeting_url: str,
+    attendee_emails: list[str],
+) -> bool:
+    """Builds and sends the METHOD:CANCEL ICS email to the given attendees -
+    the shared core of both cancel_meeting_invite (whole meeting cancelled)
+    and notify_removed_attendees (meeting still exists, just these people
+    are no longer on it). Does NOT touch the organizer's CalDAV copy of the
+    event; callers that need that deleted too do it themselves. Never
+    blocking: returns False if there's nobody to notify or on send failure."""
+    if not attendee_emails:
+        return False
+
+    description = f"Das Meeting wurde abgesagt: {meeting_url}"
+    cancel_ics = _build_invite_ics(
+        uid=uid,
+        method="CANCEL",
+        title=title,
+        start=start,
+        end=end,
+        location=meeting_url,
+        description=description,
+        organizer_email=username,
+        organizer_name=organizer_name,
+        attendee_emails=attendee_emails,
+        sequence=1,
+    )
+    return _send_invite_email(
+        username=username,
+        password=password,
+        organizer_name=organizer_name,
+        attendee_emails=attendee_emails,
+        subject=f"Abgesagt: {title}",
+        body_text=description,
+        ics=cancel_ics,
+    )
+
+
 def cancel_meeting_invite(
     db: Session,
     *,
@@ -374,29 +420,55 @@ def cancel_meeting_invite(
     else:
         logger.warning("mailbox.org CalDAV calendar discovery failed for %s", username)
 
-    if not attendee_emails:
-        return False
-
-    description = f"Das Meeting wurde abgesagt: {meeting_url}"
-    cancel_ics = _build_invite_ics(
+    return _send_cancel_notice(
+        username=username,
+        password=password,
         uid=uid,
-        method="CANCEL",
+        organizer_name=organizer_name,
         title=title,
         start=start,
         end=end,
-        location=meeting_url,
-        description=description,
-        organizer_email=username,
-        organizer_name=organizer_name,
+        meeting_url=meeting_url,
         attendee_emails=attendee_emails,
-        sequence=1,
     )
-    return _send_invite_email(
+
+
+def notify_removed_attendees(
+    db: Session,
+    *,
+    user_id: str,
+    uid: str,
+    organizer_name: str,
+    title: str,
+    start: datetime,
+    end: datetime,
+    meeting_url: str,
+    removed_emails: list[str],
+) -> bool:
+    """Sends a METHOD:CANCEL notice to attendees who were removed from a
+    meeting that still exists for whoever remains on it - unlike
+    cancel_meeting_invite, this does NOT delete the organizer's CalDAV copy
+    of the event, since the event itself is still live. Used from the
+    mailbox.org/CalDAV side of editing a meeting's attendee list: Outlook
+    needs no equivalent call because Graph's PATCH on an event already
+    notifies attendees who were dropped from its attendee list on its own.
+    Never blocking: returns False on any failure/no connection."""
+    row = get_user_integration(db, user_id=user_id, provider=PROVIDER)
+    if not row or not row.calendar_enabled:
+        return False
+    password = read_user_access_token(row)
+    if not password:
+        return False
+    username = row.account_label
+
+    return _send_cancel_notice(
         username=username,
         password=password,
+        uid=uid,
         organizer_name=organizer_name,
-        attendee_emails=attendee_emails,
-        subject=f"Abgesagt: {title}",
-        body_text=description,
-        ics=cancel_ics,
+        title=title,
+        start=start,
+        end=end,
+        meeting_url=meeting_url,
+        attendee_emails=removed_emails,
     )
