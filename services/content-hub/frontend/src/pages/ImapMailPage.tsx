@@ -14,9 +14,11 @@ import {
   fetchImapMessages,
   fetchStratoAutomationStatus,
   imapAttachmentDownloadUrl,
+  replyImapMail,
   resumeStratoMailboxCaptcha,
   saveStratoAutomationConfig,
   saveStratoKnownDomains,
+  sendImapMail,
   StratoAutomationApiError,
   summarizeImapMessage,
   translateImapMailMessage,
@@ -31,8 +33,13 @@ import {
 } from "../api/client";
 import { EmailBodyFrame } from "../components/EmailBodyFrame";
 import { EmptyState } from "../components/EmptyState";
+import { ImapComposeModal } from "../components/ImapComposeModal";
 import { LoadingState } from "../components/LoadingState";
 import { StratoCaptchaModal } from "../components/StratoCaptchaModal";
+
+function replySubjectPrefill(subject: string): string {
+  return /^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`;
+}
 
 function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return "—";
@@ -79,6 +86,10 @@ export function ImapMailPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [folder, setFolder] = useState("INBOX");
+  const [showSmtpAdvanced, setShowSmtpAdvanced] = useState(false);
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState("");
+  const [smtpUseSsl, setSmtpUseSsl] = useState<"" | "true" | "false">("");
 
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [folders, setFolders] = useState<ImapFolder[]>([]);
@@ -86,9 +97,16 @@ export function ImapMailPage() {
   const [messages, setMessages] = useState<ImapMailSummary[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [query, setQuery] = useState("");
+  const [searchBody, setSearchBody] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [allFolders, setAllFolders] = useState(false);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [selectedMessageId, setSelectedMessageId] = useState("");
+  const [selectedMessageFolder, setSelectedMessageFolder] = useState("");
   const [detail, setDetail] = useState<ImapMailMessage | null>(null);
   const [mailError, setMailError] = useState("");
+  const [composeMode, setComposeMode] = useState<"compose" | "reply" | null>(null);
 
   const [aiAvailable, setAiAvailable] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
@@ -162,8 +180,25 @@ export function ImapMailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Filters are an explicit parameter object (not read from closure) so this
+  // stays a stable callback (deps=[t]) while still always using the filter
+  // values current at the moment each call site invokes it - the same
+  // "only applied when the caller passes it" convention the pre-existing
+  // `search` param already uses (toggling a filter checkbox alone doesn't
+  // reload; submitting the search form or switching folder/account does).
   const loadMessages = useCallback(
-    async (accountId: string, search = "", folderOverride = "") => {
+    async (
+      accountId: string,
+      search = "",
+      folderOverride = "",
+      filters?: {
+        searchBody?: boolean;
+        dateFrom?: string;
+        dateTo?: string;
+        unreadOnly?: boolean;
+        allFolders?: boolean;
+      },
+    ) => {
       if (!accountId) {
         setMessages([]);
         return;
@@ -171,7 +206,18 @@ export function ImapMailPage() {
       setLoadingMessages(true);
       setMailError("");
       try {
-        setMessages(await fetchImapMessages(accountId, { top: 30, q: search, folder: folderOverride }));
+        setMessages(
+          await fetchImapMessages(accountId, {
+            top: 30,
+            q: search,
+            folder: folderOverride,
+            searchBody: filters?.searchBody,
+            dateFrom: filters?.dateFrom || undefined,
+            dateTo: filters?.dateTo || undefined,
+            unreadOnly: filters?.unreadOnly,
+            allFolders: filters?.allFolders,
+          }),
+        );
       } catch (err) {
         setMailError(err instanceof Error ? err.message : t("common.error"));
         setMessages([]);
@@ -180,6 +226,11 @@ export function ImapMailPage() {
       }
     },
     [t],
+  );
+
+  const currentFilters = useCallback(
+    () => ({ searchBody, dateFrom, dateTo, unreadOnly, allFolders }),
+    [searchBody, dateFrom, dateTo, unreadOnly, allFolders],
   );
 
   useEffect(() => {
@@ -201,11 +252,18 @@ export function ImapMailPage() {
 
   useEffect(() => {
     setSelectedMessageId("");
+    setSelectedMessageFolder("");
     setDetail(null);
     setSummary("");
     setSummaryError("");
     setQuery("");
-    void loadMessages(selectedAccountId, "", selectedFolder);
+    void loadMessages(selectedAccountId, "", selectedFolder, currentFilters());
+    // currentFilters() is intentionally not in the dep list - same
+    // suppressed-exhaustive-deps convention as elsewhere in this effect
+    // (see `query`, also reset above): switching account/folder re-applies
+    // whatever filters are currently set, but toggling a filter checkbox by
+    // itself doesn't re-trigger this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAccountId, selectedFolder, loadMessages]);
 
   async function handleCreateAccount(event: FormEvent) {
@@ -214,6 +272,11 @@ export function ImapMailPage() {
     setError("");
     setNotice("");
     try {
+      const smtpPayload = {
+        smtp_host: smtpHost.trim() || null,
+        smtp_port: smtpPort.trim() ? Number(smtpPort) : null,
+        smtp_use_ssl: smtpUseSsl === "" ? null : smtpUseSsl === "true",
+      };
       const account = editingAccountId
         ? await updateImapAccount(editingAccountId, {
             label,
@@ -223,6 +286,7 @@ export function ImapMailPage() {
             username,
             password,
             folder,
+            ...smtpPayload,
           })
         : await createImapAccount({
             label,
@@ -232,6 +296,7 @@ export function ImapMailPage() {
             username,
             password,
             folder,
+            ...smtpPayload,
           });
       setNotice(
         editingAccountId
@@ -246,6 +311,10 @@ export function ImapMailPage() {
       setUsername("");
       setPassword("");
       setFolder("INBOX");
+      setSmtpHost("");
+      setSmtpPort("");
+      setSmtpUseSsl("");
+      setShowSmtpAdvanced(false);
       await reloadAccounts();
       setSelectedAccountId(account.id);
       setShowAccountPanel(false);
@@ -265,6 +334,10 @@ export function ImapMailPage() {
     setUsername(account.username);
     setPassword("");
     setFolder(account.folder);
+    setSmtpHost(account.smtp_host || "");
+    setSmtpPort(account.smtp_port ? String(account.smtp_port) : "");
+    setSmtpUseSsl(account.smtp_use_ssl === null ? "" : account.smtp_use_ssl ? "true" : "false");
+    setShowSmtpAdvanced(Boolean(account.smtp_host || account.smtp_port || account.smtp_use_ssl !== null));
     setError("");
     setNotice("");
   }
@@ -278,6 +351,10 @@ export function ImapMailPage() {
     setUsername("");
     setPassword("");
     setFolder("INBOX");
+    setSmtpHost("");
+    setSmtpPort("");
+    setSmtpUseSsl("");
+    setShowSmtpAdvanced(false);
   }
 
   async function handleDeleteAccount(accountId: string, accountLabel: string) {
@@ -454,7 +531,13 @@ export function ImapMailPage() {
   }
 
   async function handleSelectMessage(messageId: string) {
+    // A result's own `folder` (set when all_folders search was used) is the
+    // folder that actually contains it - a UID is only unique within one
+    // folder, so the toolbar's selectedFolder can't be trusted here once
+    // results are merged from several folders.
+    const folderForMessage = messages.find((item) => item.id === messageId)?.folder || selectedFolder;
     setSelectedMessageId(messageId);
+    setSelectedMessageFolder(folderForMessage);
     setDetail(null);
     setMailError("");
     setSummary("");
@@ -466,7 +549,7 @@ export function ImapMailPage() {
     setTranslation(null);
     setTranslateError("");
     try {
-      setDetail(await fetchImapMessage(selectedAccountId, messageId, selectedFolder));
+      setDetail(await fetchImapMessage(selectedAccountId, messageId, folderForMessage));
     } catch (err) {
       setMailError(err instanceof Error ? err.message : t("common.error"));
     }
@@ -481,7 +564,9 @@ export function ImapMailPage() {
     setSummarizing(true);
     setSummaryError("");
     try {
-      setSummary(await summarizeImapMessage(selectedAccountId, selectedMessageId, currentUiLanguage(), selectedFolder));
+      setSummary(
+        await summarizeImapMessage(selectedAccountId, selectedMessageId, currentUiLanguage(), selectedMessageFolder),
+      );
     } catch (err) {
       setSummaryError(err instanceof Error ? err.message : t("common.error"));
     } finally {
@@ -499,7 +584,7 @@ export function ImapMailPage() {
         await draftImapMailReply(selectedAccountId, selectedMessageId, {
           instructions: replyInstructions,
           language: currentUiLanguage(),
-          folder: selectedFolder,
+          folder: selectedMessageFolder,
         }),
       );
     } catch (err) {
@@ -525,13 +610,36 @@ export function ImapMailPage() {
     setTranslateError("");
     try {
       setTranslation(
-        await translateImapMailMessage(selectedAccountId, selectedMessageId, translateLanguage, selectedFolder),
+        await translateImapMailMessage(selectedAccountId, selectedMessageId, translateLanguage, selectedMessageFolder),
       );
     } catch (err) {
       setTranslateError(err instanceof Error ? err.message : t("common.error"));
     } finally {
       setTranslating(false);
     }
+  }
+
+  async function handleSendCompose(payload: { to: string[]; cc: string[]; subject: string; body: string }) {
+    if (!selectedAccountId) throw new Error(t("common.error"));
+    await sendImapMail(selectedAccountId, {
+      to: payload.to,
+      cc: payload.cc,
+      subject: payload.subject,
+      bodyText: payload.body,
+    });
+    setNotice(t("imapMail.composeSentNotice"));
+  }
+
+  async function handleSendReply(payload: { to: string[]; cc: string[]; subject: string; body: string }) {
+    if (!selectedAccountId || !selectedMessageId) throw new Error(t("common.error"));
+    await replyImapMail(selectedAccountId, selectedMessageId, {
+      bodyText: payload.body,
+      to: payload.to,
+      cc: payload.cc,
+      subject: payload.subject,
+      folder: selectedMessageFolder,
+    });
+    setNotice(t("imapMail.composeSentNotice"));
   }
 
   const unreadCount = messages.filter((message) => !message.is_read).length;
@@ -543,6 +651,20 @@ export function ImapMailPage() {
           imageBase64={autoCaptcha.imageBase64}
           onSubmit={handleAutoCaptchaSubmit}
           onCancel={handleAutoCaptchaCancel}
+        />
+      ) : null}
+
+      {composeMode === "compose" ? (
+        <ImapComposeModal mode="compose" onSend={handleSendCompose} onClose={() => setComposeMode(null)} />
+      ) : null}
+      {composeMode === "reply" && detail ? (
+        <ImapComposeModal
+          mode="reply"
+          initialTo={detail.from.email}
+          initialSubject={replySubjectPrefill(detail.subject)}
+          initialBody={replyDraft}
+          onSend={handleSendReply}
+          onClose={() => setComposeMode(null)}
         />
       ) : null}
 
@@ -919,6 +1041,53 @@ export function ImapMailPage() {
                 {t("imapMail.folder")}
                 <input value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="INBOX" />
               </label>
+
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setShowSmtpAdvanced((value) => !value)}
+              >
+                {showSmtpAdvanced ? t("imapMail.smtpAdvancedHide") : t("imapMail.smtpAdvancedShow")}
+              </button>
+              {showSmtpAdvanced ? (
+                <>
+                  <p className="muted">{t("imapMail.smtpAdvancedHint")}</p>
+                  <div className="row-actions">
+                    <label>
+                      {t("imapMail.smtpHost")}
+                      <input
+                        value={smtpHost}
+                        onChange={(event) => setSmtpHost(event.target.value)}
+                        placeholder="smtp.strato.de"
+                        autoComplete="off"
+                      />
+                    </label>
+                    <label>
+                      {t("imapMail.smtpPort")}
+                      <input
+                        type="number"
+                        value={smtpPort}
+                        onChange={(event) => setSmtpPort(event.target.value)}
+                        min={1}
+                        max={65535}
+                        placeholder="465"
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    {t("imapMail.smtpUseSsl")}
+                    <select
+                      value={smtpUseSsl}
+                      onChange={(event) => setSmtpUseSsl(event.target.value as "" | "true" | "false")}
+                    >
+                      <option value="">{t("imapMail.smtpUseSslAuto")}</option>
+                      <option value="true">{t("imapMail.smtpUseSslYes")}</option>
+                      <option value="false">{t("imapMail.smtpUseSslNo")}</option>
+                    </select>
+                  </label>
+                </>
+              ) : null}
+
               <p className="muted">{t("imapMail.testHint")}</p>
               <div className="row-actions">
                 <button type="submit" className="primary-button" disabled={busy}>
@@ -968,7 +1137,11 @@ export function ImapMailPage() {
               {folders.length > 0 ? (
                 <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
                   {t("imapMail.selectFolder")}
-                  <select value={selectedFolder} onChange={(event) => setSelectedFolder(event.target.value)}>
+                  <select
+                    value={selectedFolder}
+                    onChange={(event) => setSelectedFolder(event.target.value)}
+                    disabled={allFolders}
+                  >
                     {folders.map((item) => (
                       <option key={item.name} value={item.name} disabled={!item.selectable}>
                         {item.name}
@@ -977,12 +1150,15 @@ export function ImapMailPage() {
                   </select>
                 </label>
               ) : null}
+              <button type="button" className="primary-button" onClick={() => setComposeMode("compose")}>
+                {t("imapMail.composeButton")}
+              </button>
             </div>
             <form
               className="outlook-mail-search"
               onSubmit={(event) => {
                 event.preventDefault();
-                void loadMessages(selectedAccountId, query, selectedFolder);
+                void loadMessages(selectedAccountId, query, selectedFolder, currentFilters());
               }}
             >
               <input
@@ -1000,12 +1176,39 @@ export function ImapMailPage() {
                 className="ghost-button"
                 disabled={loadingMessages}
                 title={t("imapMail.refresh")}
-                onClick={() => void loadMessages(selectedAccountId, query, selectedFolder)}
+                onClick={() => void loadMessages(selectedAccountId, query, selectedFolder, currentFilters())}
               >
                 ⟳
               </button>
             </form>
           </header>
+
+          <div className="row-actions imap-mail-filters">
+            <label className="checkbox-row">
+              <input type="checkbox" checked={searchBody} onChange={(event) => setSearchBody(event.target.checked)} />
+              {t("imapMail.filterSearchBody")}
+            </label>
+            <label className="checkbox-row">
+              <input type="checkbox" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)} />
+              {t("imapMail.filterUnreadOnly")}
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={allFolders}
+                onChange={(event) => setAllFolders(event.target.checked)}
+              />
+              {t("imapMail.filterAllFolders")}
+            </label>
+            <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+              {t("imapMail.filterDateFrom")}
+              <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
+            </label>
+            <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+              {t("imapMail.filterDateTo")}
+              <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+            </label>
+          </div>
 
           {mailError ? <p className="error-text">{mailError}</p> : null}
           <div className="outlook-mail-layout">
@@ -1051,6 +1254,14 @@ export function ImapMailPage() {
               ) : (
                 <>
                   <div className="outlook-mail-detail-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={!detail.from.email}
+                      onClick={() => setComposeMode("reply")}
+                    >
+                      {t("imapMail.replyButton")}
+                    </button>
                     {aiAvailable ? (
                       <button
                         type="button"
