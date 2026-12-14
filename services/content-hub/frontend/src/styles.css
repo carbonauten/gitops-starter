@@ -2974,6 +2974,46 @@ a {
   overflow-y: auto;
 }
 
+/* RecurrenceSelect, nested inside MeetingScheduleModal's form. */
+.recurrence-select {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.recurrence-end-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-left: 0.25rem;
+}
+
+.recurrence-end-mode {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: normal;
+}
+
+.recurrence-end-mode input[type="number"],
+.recurrence-end-mode input[type="date"] {
+  width: auto;
+}
+
+/* MeetingRecurrenceScopeModal's two choices, stacked like a confirm dialog. */
+.recurrence-scope-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.recurrence-badge {
+  margin-top: 0;
+  vertical-align: middle;
+}
+
 .analytics-header {
   display: flex;
   flex-wrap: wrap;

@@ -345,6 +345,20 @@ class Meeting(Base):
     # that same external event instead of creating a new one.
     outlook_event_id: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     mailbox_org_event_uid: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    # Recurring meetings are materialized as one ordinary Meeting row per
+    # occurrence (not a single row with native RRULE/calendar recurrence) -
+    # see meeting_service.generate_occurrence_datetimes for why. NULL on all
+    # three columns means "standalone meeting", the default for every
+    # pre-existing row. recurrence_id is indexed since "this and all
+    # following" update/cancel operations query by it frequently.
+    recurrence_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    # Simple human-readable label ("DAILY"/"WEEKLY"/"BIWEEKLY"/"MONTHLY"), not
+    # full RRULE syntax - each occurrence is just its own single meeting, so
+    # there's no native recurrence object to describe.
+    recurrence_rule: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    # 0-based position within the series, used to implement "this and all
+    # following" (recurrence_index >= this meeting's index).
+    recurrence_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     attendees: Mapped[list["MeetingAttendee"]] = relationship(cascade="all, delete-orphan")
 

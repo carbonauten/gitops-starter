@@ -1035,7 +1035,21 @@ export type Meeting = {
   url: string;
   domain: string;
   ics_url: string;
+  // Shared across every occurrence of a recurring series - null for a
+  // standalone meeting. A non-null recurrence_id is what tells the UI to
+  // offer the "this" vs "this and following" choice on edit/cancel.
+  recurrence_id?: string | null;
+  recurrence_rule?: string | null;
+  recurrence_index?: number | null;
 };
+
+export type MeetingRecurrenceInput = {
+  freq: "daily" | "weekly" | "biweekly" | "monthly";
+  until?: string;
+  count?: number;
+};
+
+export type MeetingScope = "this" | "following";
 
 export type MeetingListFilters = {
   search?: string;
@@ -1103,6 +1117,9 @@ export async function createMeeting(title = ""): Promise<Meeting> {
 
 export type ScheduleMeetingResult = {
   meeting: Meeting;
+  // Present (and longer than 1) only when the request included `recurrence`
+  // - the full materialized series, in occurrence order.
+  meetings?: Meeting[];
   attendee_emails: string[];
   outlook_invited: boolean;
   mailbox_org_invited: boolean;
@@ -1115,6 +1132,7 @@ export async function scheduleMeeting(payload: {
   duration_minutes: number;
   timezone: string;
   attendees: string[];
+  recurrence?: MeetingRecurrenceInput | null;
 }): Promise<ScheduleMeetingResult> {
   return request<ScheduleMeetingResult>("/api/meetings/schedule", {
     method: "POST",
@@ -1138,6 +1156,7 @@ export async function updateMeeting(
     duration_minutes: number;
     timezone: string;
     attendees: string[];
+    scope: MeetingScope;
   }>,
 ): Promise<UpdateMeetingResult> {
   return request<UpdateMeetingResult>(`/api/meetings/${id}`, {
@@ -1152,8 +1171,9 @@ export type CancelMeetingResult = {
   mailbox_org_cancelled: boolean;
 };
 
-export async function cancelMeeting(id: string): Promise<CancelMeetingResult> {
-  return request<CancelMeetingResult>(`/api/meetings/${id}/cancel`, {
+export async function cancelMeeting(id: string, scope: MeetingScope = "this"): Promise<CancelMeetingResult> {
+  const params = new URLSearchParams({ scope });
+  return request<CancelMeetingResult>(`/api/meetings/${id}/cancel?${params}`, {
     method: "POST",
   });
 }

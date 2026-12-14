@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 # RFC 5321 caps a full email address at 320 characters; capping each
 # attendee entry at that length (and the list itself to a sane size below)
@@ -53,6 +53,23 @@ class MailboxOrgConnectRequest(BaseModel):
     password: str = Field(min_length=1, max_length=300)
 
 
+# Recurring meetings are materialized as individual meeting rows (see
+# meeting_service.generate_occurrence_datetimes), each with its own
+# Outlook/mailbox.org invite - MAX_RECURRENCE_OCCURRENCES caps how many of
+# those a single request can generate, regardless of whether the caller
+# expressed the end condition as `count` or `until`.
+class RecurrenceSpec(BaseModel):
+    freq: Literal["daily", "weekly", "biweekly", "monthly"]
+    until: Optional[date] = None
+    count: Optional[int] = Field(default=None, ge=1, le=52)
+
+    @model_validator(mode="after")
+    def _validate_end_condition(self) -> "RecurrenceSpec":
+        if (self.until is None) == (self.count is None):
+            raise ValueError("recurrence requires exactly one of 'until' or 'count', not both or neither")
+        return self
+
+
 class MeetingScheduleRequest(BaseModel):
     title: str = Field(default="", max_length=300)
     description: str = Field(default="", max_length=4000)
@@ -60,6 +77,29 @@ class MeetingScheduleRequest(BaseModel):
     duration_minutes: int = Field(default=30, ge=5, le=480)
     timezone: str = Field(default="UTC", max_length=64)
     attendees: list[AttendeeEmail] = Field(default_factory=list, max_length=50)
+    recurrence: Optional[RecurrenceSpec] = None
+
+    @model_validator(mode="after")
+    def _validate_recurrence_cap(self) -> "MeetingScheduleRequest":
+        # `count` is already capped at the schema level above (le=52); only
+        # `until` needs a runtime check, since how many occurrences it
+        # implies depends on scheduled_at/timezone/freq.
+        if self.recurrence is not None and self.recurrence.until is not None:
+            from .meeting_service import MAX_RECURRENCE_OCCURRENCES, count_occurrences_until
+
+            occurrence_count = count_occurrences_until(
+                self.scheduled_at,
+                timezone_name=self.timezone,
+                freq=self.recurrence.freq,
+                until=self.recurrence.until,
+            )
+            if occurrence_count > MAX_RECURRENCE_OCCURRENCES:
+                raise ValueError(
+                    f"recurrence would generate {occurrence_count} occurrences, "
+                    f"exceeding the cap of {MAX_RECURRENCE_OCCURRENCES} - choose an earlier 'until' "
+                    "date or use 'count' instead"
+                )
+        return self
 
 
 class MeetingConflictCheckRequest(BaseModel):
@@ -75,6 +115,9 @@ class MeetingUpdateRequest(BaseModel):
     duration_minutes: Optional[int] = Field(default=None, ge=5, le=480)
     timezone: Optional[str] = Field(default=None, max_length=64)
     attendees: Optional[list[AttendeeEmail]] = Field(default=None, max_length=50)
+    # Only meaningful when the target meeting has a non-null recurrence_id;
+    # a standalone meeting ignores this (see meeting_service.update_meeting).
+    scope: Literal["this", "following"] = "this"
 
 
 class ArticleUpdate(BaseModel):

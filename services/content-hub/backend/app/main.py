@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
@@ -163,7 +164,13 @@ def create_app() -> FastAPI:
             content={
                 "error": translate("errors.validation", language),
                 "code": "validation_error",
-                "details": exc.errors(),
+                # exc.errors() includes a "ctx" dict that, for a model/field
+                # validator raising a plain ValueError (e.g. a cross-field
+                # check in schemas.py), carries the raw exception instance -
+                # not JSON-serializable on its own. jsonable_encoder renders
+                # it (and anything else non-trivial in there) to a string
+                # instead of blowing up the whole response with a 500.
+                "details": jsonable_encoder(exc.errors()),
             },
         )
 
