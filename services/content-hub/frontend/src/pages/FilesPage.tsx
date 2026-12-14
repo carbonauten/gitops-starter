@@ -14,8 +14,11 @@ import {
   type DocumentSignResponse,
   type FileBrowseItem,
   type FileBrowseResult,
+  type FileSortField,
   type FileSource,
+  type FileTypeFilter,
   type OfficeSession,
+  type SortOrder,
 } from "../api/client";
 import { DocumentSignPanel } from "../components/DocumentSignPanel";
 import { EmptyState } from "../components/EmptyState";
@@ -24,6 +27,10 @@ import { OfficeOnlinePanel } from "../components/OfficeOnlinePanel";
 import { usePermissions } from "../hooks/usePermissions";
 
 const PDF_EXT = /\.pdf$/i;
+const PAGE_SIZE = 50;
+
+const FILE_TYPE_OPTIONS: FileTypeFilter[] = ["document", "image", "pdf", "spreadsheet", "archive", "other"];
+const SORT_OPTIONS: FileSortField[] = ["date", "name", "size", "uploader"];
 
 const OFFICE_EXT = /\.(docx?|xlsx?|pptx?|odt|ods|odp)$/i;
 const OFFICE_MIME = /officedocument|msword|ms-excel|ms-powerpoint|opendocument/i;
@@ -74,6 +81,15 @@ export function FilesPage() {
   const [browse, setBrowse] = useState<FileBrowseResult | null>(null);
   const [currentItemId, setCurrentItemId] = useState<string>("root");
   const [query, setQuery] = useState("");
+  const [fileType, setFileType] = useState<FileTypeFilter | "">("");
+  const [uploadedBy, setUploadedBy] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [sort, setSort] = useState<FileSortField>("date");
+  const [order, setOrder] = useState<SortOrder>("desc");
+  const [folderOnly, setFolderOnly] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -89,16 +105,36 @@ export function FilesPage() {
   const [signLoading, setSignLoading] = useState(false);
   const [signError, setSignError] = useState("");
 
+  function currentFilters(nextOffset: number) {
+    return {
+      fileType: fileType || undefined,
+      uploadedBy: uploadedBy || undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+      sort,
+      order,
+      scope: folderOnly ? ("folder" as const) : ("all" as const),
+      limit: PAGE_SIZE,
+      offset: nextOffset,
+    };
+  }
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       setLoading(true);
       setError("");
       setNotice("");
+      setOffset(0);
       try {
         const [nextSources, nextBrowse] = await Promise.all([
           fetchFileSources(),
-          browseFiles(source, currentItemId === "root" ? undefined : currentItemId, query || undefined),
+          browseFiles(
+            source,
+            currentItemId === "root" ? undefined : currentItemId,
+            query || undefined,
+            currentFilters(0),
+          ),
         ]);
         if (cancelled) return;
         setSources(nextSources);
@@ -114,7 +150,36 @@ export function FilesPage() {
     return () => {
       cancelled = true;
     };
-  }, [source, currentItemId, query, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, currentItemId, query, fileType, uploadedBy, dateFrom, dateTo, sort, order, folderOnly, t]);
+
+  async function loadMore() {
+    if (!browse || loadingMore) return;
+    const nextOffset = offset + PAGE_SIZE;
+    setLoadingMore(true);
+    setError("");
+    try {
+      const nextBrowse = await browseFiles(
+        source,
+        currentItemId === "root" ? undefined : currentItemId,
+        query || undefined,
+        currentFilters(nextOffset),
+      );
+      setBrowse((prev) =>
+        prev
+          ? {
+              ...nextBrowse,
+              files: [...prev.files, ...nextBrowse.files],
+            }
+          : nextBrowse,
+      );
+      setOffset(nextOffset);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function reload() {
     setLoading(true);
@@ -122,10 +187,16 @@ export function FilesPage() {
     try {
       const [nextSources, nextBrowse] = await Promise.all([
         fetchFileSources(),
-        browseFiles(source, currentItemId === "root" ? undefined : currentItemId, query || undefined),
+        browseFiles(
+          source,
+          currentItemId === "root" ? undefined : currentItemId,
+          query || undefined,
+          currentFilters(0),
+        ),
       ]);
       setSources(nextSources);
       setBrowse(nextBrowse);
+      setOffset(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
     } finally {
@@ -217,6 +288,13 @@ export function FilesPage() {
     setSource(next);
     setCurrentItemId("root");
     setQuery("");
+    setFileType("");
+    setUploadedBy("");
+    setDateFrom("");
+    setDateTo("");
+    setSort("date");
+    setOrder("desc");
+    setFolderOnly(false);
   }
 
   function openFolder(folderId: string) {
@@ -374,6 +452,75 @@ export function FilesPage() {
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t("files.searchPlaceholder")}
             />
+            {source === "platform" ? (
+              <>
+                <select
+                  value={fileType}
+                  onChange={(event) => setFileType(event.target.value as FileTypeFilter | "")}
+                  aria-label={t("files.filterTypeLabel")}
+                >
+                  <option value="">{t("files.filterTypeAll")}</option>
+                  {FILE_TYPE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {t(`files.fileTypes.${option}`)}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={uploadedBy}
+                  onChange={(event) => setUploadedBy(event.target.value)}
+                  placeholder={t("files.filterUploadedByPlaceholder")}
+                  aria-label={t("files.filterUploadedByPlaceholder")}
+                />
+                <label className="toolbar-field">
+                  <span>{t("files.filterDateFrom")}</span>
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(event) => setDateFrom(event.target.value)}
+                    aria-label={t("files.filterDateFrom")}
+                  />
+                </label>
+                <label className="toolbar-field">
+                  <span>{t("files.filterDateTo")}</span>
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(event) => setDateTo(event.target.value)}
+                    aria-label={t("files.filterDateTo")}
+                  />
+                </label>
+                <select
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as FileSortField)}
+                  aria-label={t("files.sortLabel")}
+                >
+                  {SORT_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {t(`files.sortFields.${option}`)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => setOrder(order === "asc" ? "desc" : "asc")}
+                  aria-label={t("files.sortOrderToggle")}
+                  title={t("files.sortOrderToggle")}
+                >
+                  {order === "asc" ? "↑" : "↓"}
+                </button>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={folderOnly}
+                    onChange={(event) => setFolderOnly(event.target.checked)}
+                  />
+                  {t("files.scopeFolderOnly")}
+                </label>
+              </>
+            ) : null}
           </div>
 
           {loading ? <LoadingState /> : null}
@@ -459,6 +606,17 @@ export function FilesPage() {
                 ))
               : null}
           </div>
+
+          {!loading && browse?.has_more ? (
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+            >
+              {loadingMore ? t("common.loading") : t("files.loadMore")}
+            </button>
+          ) : null}
         </div>
       </div>
 
