@@ -3068,6 +3068,87 @@ export async function resumeStratoMailboxCaptcha(sessionId: string, captchaCode:
   return body.mailbox;
 }
 
+// The mailbox-listing scrape behind this is explicitly unverified against a
+// live Strato account (see _scrape_mailbox_rows() in
+// strato_automation_service.py) - nobody has inspected the real listing
+// table/list DOM yet. raw_columns/raw_text are passed through so a human
+// can tell what the scraper actually saw if it ever returns something odd.
+export type StratoMailboxListing = {
+  email: string;
+  raw_columns?: string[];
+  raw_text?: string;
+};
+
+export type StratoMailboxListOutcome = { status: "listed"; mailboxes: StratoMailboxListing[] } | StratoCaptchaRequired;
+
+async function _stratoAutomationGet<T>(url: string, timeoutMs = 60000): Promise<T> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { method: "GET", credentials: "include", signal: controller.signal });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new StratoAutomationApiError(body.error || "Request failed", body.code || "error", body.screenshot_base64 || null);
+    }
+    return body as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+export async function fetchStratoMailboxes(): Promise<StratoMailboxListOutcome> {
+  const body = await _stratoAutomationGet<Record<string, unknown>>("/api/strato-automation/mailboxes");
+  if (body.status === "captcha_required") return body as StratoCaptchaRequired;
+  return { status: "listed", mailboxes: body.mailboxes as StratoMailboxListing[] };
+}
+
+export async function resumeStratoMailboxesCaptcha(
+  sessionId: string,
+  captchaCode: string,
+): Promise<StratoMailboxListing[]> {
+  const body = await _stratoAutomationFetch<{ mailboxes: StratoMailboxListing[] }>(
+    "/api/strato-automation/mailboxes/captcha",
+    { session_id: sessionId, captcha_code: captchaCode },
+  );
+  return body.mailboxes;
+}
+
+// Destructive and irreversible in reality (deletes a real email account) -
+// the backend requires an explicit confirm:true in the body (rejected with
+// 400 otherwise, enforced server-side, not just by this helper's
+// signature) and the delete flow itself is unverified against any live
+// account - see delete_mailbox_via_automation()'s docstring in
+// strato_automation_service.py. The frontend's own type-to-confirm UI
+// (ImapMailPage.tsx) is an additional safety net on top of that, not a
+// replacement for it.
+export type StratoMailboxDeleteResult = { status: "deleted"; email_address: string };
+export type StratoMailboxDeleteOutcome = StratoMailboxDeleteResult | StratoCaptchaRequired;
+
+export async function deleteStratoMailboxAutomated(emailAddress: string): Promise<StratoMailboxDeleteOutcome> {
+  const body = await _stratoAutomationFetch<Record<string, unknown>>("/api/strato-automation/mailboxes/delete", {
+    email_address: emailAddress,
+    confirm: true,
+  });
+  if (body.status === "captcha_required") return body as StratoCaptchaRequired;
+  return body as StratoMailboxDeleteResult;
+}
+
+export async function resumeStratoMailboxDeleteCaptcha(
+  sessionId: string,
+  captchaCode: string,
+): Promise<StratoMailboxDeleteResult> {
+  const body = await _stratoAutomationFetch<StratoMailboxDeleteResult>(
+    "/api/strato-automation/mailboxes/delete/captcha",
+    { session_id: sessionId, captcha_code: captchaCode },
+  );
+  return body;
+}
+
 // WordPress management reuses the Strato customer login already stored for
 // mailbox automation above - /api/wordpress/status just reflects
 // /api/strato-automation/status, so it shares that same response shape.

@@ -1,18 +1,46 @@
-"""Browser-automation mailbox creation for Strato, used only because Strato
-publishes no API for this (confirmed by research - only the "E-Mail-
-Verwaltung" web panel supports creating a mailbox). An IT-Master's full
-Strato customer-login (strato_config_service.py) drives a headless Chromium
-browser through the real customer panel to click through mailbox creation on
-their behalf.
+"""Browser-automation mailbox creation/listing/deletion for Strato, used only
+because Strato publishes no API for this (confirmed by research - only the
+"E-Mail-Verwaltung" web panel supports creating, listing or deleting a
+mailbox). An IT-Master's full Strato customer-login (strato_config_service.py)
+drives a headless Chromium browser through the real customer panel to click
+through these actions on their behalf.
 
-**This has not been exercised end-to-end against a live Strato account.**
-The selectors below are written from screenshots of the login page and the
-E-Mail-Verwaltung overview - not from inspecting the live DOM of the actual
-"Neu anlegen" dialog, which was never seen. Treat every selector here as a
-best guess that will very likely need adjustment the first time this runs
-for real; that's why every step is wrapped individually with a specific
-error code and a failure screenshot, so a human can see exactly where it
-broke and fix the one selector that's wrong instead of debugging blind.
+**Create-mailbox navigation and form selectors below are now grounded in a
+real session (2026-12-14) that created two real mailboxes
+(christoph.hiemer@carbonauten.com, torsten.becker@carbonauten.com)** by
+manually driving the live Strato customer panel with Playwright and
+capturing the actual DOM. That session confirmed:
+  - the panel's main nav always carries a stable automation hook on the
+    "E-Mail-Verwaltung" link - data-piwik-name="EMailManagement" - usable
+    regardless of which product-overview page an account lands on after
+    login;
+  - "+ Neu anlegen" opens a modal whose "Basic-Postfach anlegen" option is
+    an <a class="btn btn-primary">, NOT a <button> - it must be located by
+    text content, not role="button";
+  - clicking it navigates to a page whose URL contains node=CreateMailbox,
+    with real field ids/names (see _fill_mailbox_local_part,
+    _select_mailbox_domain, _fill_mailbox_password, and
+    _submit_create_mailbox_form below for the exact selectors);
+  - the domain <select>'s option *label* text carries surrounding
+    whitespace, but each option's value attribute is the exact plain
+    domain string - select by value, not label text.
+  - that session used a 390x844 mobile viewport throughout; this module
+    does not set an explicit viewport (inherits whatever
+    strato_login_session.py's browser context uses), so if a selector
+    above ever behaves differently in CI/production than it did in that
+    manual session, a viewport-dependent layout is a reasonable first
+    thing to check.
+
+What this still does NOT have is an automated end-to-end run of the full
+create-mailbox flow in CI against a live account - that's inherently
+untestable without real Strato credentials, so it remains verified only by
+that one manual session plus the unit tests in
+tests/test_strato_create_mailbox.py (which exercise each selector function
+against synthetic HTML fixtures, not the live site). Treat the old
+"product overview card" navigation fallback (still kept below for accounts
+that may not expose the EMailManagement nav hook) and anything in the
+list/delete functions as unverified against a live account - see each
+function's own docstring.
 
 The login step itself (including a CAPTCHA this account's login form
 always shows) is handled by strato_login_session.py, shared with
@@ -31,6 +59,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any
+from urllib.parse import urljoin
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -43,9 +72,24 @@ logger = logging.getLogger(__name__)
 STEP_LOGIN = "strato_automation_login_failed"
 STEP_NAVIGATE = "strato_automation_navigation_failed"
 STEP_CREATE = "strato_automation_create_failed"
+STEP_LIST = "strato_automation_list_failed"
+STEP_DELETE = "strato_automation_delete_failed"
 STEP_UNEXPECTED = "strato_automation_unexpected_error"
 STEP_CAPTCHA = "strato_automation_2fa_or_captcha"
 STEP_SESSION_EXPIRED = "strato_automation_captcha_session_expired"
+
+# Confirmed via a live session (2026-12-14): the "E-Mail-Verwaltung" link in
+# the panel's main nav always carries this attribute, regardless of display
+# language - a far more stable hook than matching on visible link text.
+EMAIL_MANAGEMENT_NAV_SELECTOR = '[data-piwik-name="EMailManagement"]'
+
+# Confirmed via a live session (2026-12-14): clicking "Basic-Postfach
+# anlegen" lands on a URL containing this fragment. Not used as a hard
+# assertion anywhere below (Strato could add query params or change the
+# exact path) - only as a sanity-check log line if it's ever absent, so a
+# future selector break here shows up as a readable log entry instead of a
+# silent wrong-page submit.
+CREATE_MAILBOX_URL_HINT = "node=CreateMailbox"
 
 # Maps strato_login_session's generic error codes onto this module's own
 # translatable ones (routes/strato_automation.py's translate() calls expect
@@ -77,16 +121,34 @@ def _map_login_error(exc: strato_login_session.StratoLoginError) -> StratoAutoma
 
 
 async def _open_email_management(page: Any) -> None:
-    # Confirmed via a live screenshot (2026-11-24): after login this account
-    # lands on a single product's "STRATO WordPress Hosting Plus" overview
-    # page, not a global nav with a plain "E-Mail" link - that originally
-    # guessed selector matched nothing there, so this click silently never
-    # happened and _create_mailbox()'s own "Neu anlegen" click then failed
-    # with a confusing, unrelated-looking error two steps later. The actual
-    # entry point on that page is a content card labeled "E-Mails verwalten"
-    # ("Informieren Sie sich über Ihre Postfächer."). Try that first; fall
-    # back to the originally guessed sidebar link in case this account ever
-    # lands somewhere else.
+    """Confirmed via a live session (2026-12-14) that created two real
+    mailboxes: the panel's main nav always carries a stable automation hook
+    on the "E-Mail-Verwaltung" link - data-piwik-name="EMailManagement" -
+    independent of whichever product-overview page an account happens to
+    land on right after login.
+
+    Some elements on this panel are present in the DOM but not reliably
+    "interactable" by Playwright's actionability checks (e.g. hidden until
+    a hover/JS state change fires) - when the href is already on the
+    element, read it and navigate directly with page.goto() instead of
+    .click(), which is what this does for the nav link.
+
+    Falls back to the older (2026-11-24, pre-ground-truth) "E-Mails
+    verwalten" overview-card guess if the nav hook isn't present, in case
+    some accounts land on a page that doesn't expose it - that fallback
+    itself remains unverified against a live account.
+    """
+    nav_link = page.locator(EMAIL_MANAGEMENT_NAV_SELECTOR).first
+    if await nav_link.count() > 0:
+        href = await nav_link.get_attribute("href")
+        if href:
+            await page.goto(urljoin(page.url, href), wait_until="load", timeout=20000)
+        else:
+            await nav_link.click()
+            await page.wait_for_load_state("load", timeout=20000)
+        return
+
+    # Unverified fallback - see module docstring.
     email_entry = page.get_by_role("link", name=re.compile(r"E-Mails?\s+verwalten", re.I))
     if await email_entry.count() == 0:
         email_entry = page.get_by_text(re.compile(r"E-Mails?\s+verwalten", re.I))
@@ -103,115 +165,202 @@ async def _open_email_management(page: Any) -> None:
         await page.wait_for_load_state("load", timeout=20000)
 
 
-async def _choose_free_mailbox_tier(page: Any, *, timeout: int = 8000) -> None:
-    """Confirmed via a live screenshot (2026-11-24): "Neu anlegen" first
-    opens a Basic (free) vs. Business (paid) pricing dialog, before the
-    actual address/password form - the previous code went straight for the
-    address field and timed out on this blocking dialog instead. Always
-    choose the free Basic tier; swallow a timeout since some accounts/flows
-    may skip this dialog entirely and go straight to the form (same
-    optional-step pattern as strato_login_session._dismiss_cookie_banner).
-
-    A role="button" match against the page alone (first attempt below)
-    turned out not to be enough - a live run still got stuck on exactly
-    this dialog even with that click in place. Pricing/upsell widgets like
-    this one are often served from a separate payment micro-frontend
-    embedded via <iframe>, which page-level locators never see into - so
-    fall back to a plain text match (covers a non-<button> element with the
-    right text) and then to checking every frame directly (covers the
-    iframe case) before giving up."""
-    pattern = re.compile("Basic-Postfach anlegen", re.I)
+async def _open_new_mailbox_modal(page: Any, *, timeout: int = 8000) -> None:
+    """Confirmed via a live session (2026-12-14): on the E-Mail-Verwaltung
+    page, a "+ Neu anlegen" control opens a modal offering several mailbox
+    types - "Basic-Postfach anlegen" (handled separately by
+    _click_basic_mailbox_link() below) is one option inside it."""
+    pattern = re.compile(r"Neu anlegen", re.I)
     try:
         await page.get_by_role("button", name=pattern).click(timeout=timeout)
         return
     except Exception:  # noqa: BLE001 - try the next strategy below
         pass
-    try:
-        await page.get_by_text(pattern).first.click(timeout=timeout)
-        return
-    except Exception:  # noqa: BLE001 - try the next strategy below
-        pass
-    for frame in page.frames:
-        try:
-            await frame.get_by_text(pattern).first.click(timeout=2000)
-            return
-        except Exception:  # noqa: BLE001 - not this frame, or no dialog at all
-            continue
+    await page.get_by_text(pattern).first.click(timeout=timeout)
+
+
+async def _click_basic_mailbox_link(page: Any, *, timeout: int = 8000) -> None:
+    """Confirmed via a live session (2026-12-14, used to create two real
+    mailboxes): inside the "+ Neu anlegen" modal, "Basic-Postfach anlegen"
+    is an <a class="btn btn-primary"> - NOT a <button> - so it must be
+    located by its text content rather than get_by_role("button", ...),
+    which never matches an anchor tagged as a button only via CSS classes.
+    Clicking it navigates to the CreateMailbox form page."""
+    pattern = re.compile("Basic-Postfach anlegen", re.I)
+    await page.get_by_text(pattern).first.click(timeout=timeout)
+    await page.wait_for_load_state("load", timeout=20000)
+    if CREATE_MAILBOX_URL_HINT not in page.url:
+        logger.warning(
+            "Expected %r in the URL after clicking 'Basic-Postfach anlegen', got %r - "
+            "Strato may have changed this flow.",
+            CREATE_MAILBOX_URL_HINT,
+            page.url,
+        )
+
+
+async def _fill_mailbox_local_part(page: Any, local_part: str) -> None:
+    """Confirmed via a live session (2026-12-14): the local-part field on
+    the CreateMailbox form is id="group1" name="account_name"."""
+    field = page.locator('#group1, input[name="account_name"]').first
+    await field.fill(local_part)
 
 
 async def _select_mailbox_domain(page: Any, domain: str) -> None:
-    """Confirmed via a live screenshot (2026-11-24): the domain picker is
-    styled as a bordered chevron control next to the e-mail-address field,
-    not a plain browser <select> arrow - handle both a native <select> and a
-    custom combobox, same pattern as wordpress_automation_service.py's
-    _select_domain(). Kept as a separate copy here deliberately - see this
-    module's docstring on why the two automations' selectors aren't shared."""
-    domain_field = page.get_by_label(re.compile("Domain", re.I)).first
-    if await domain_field.count() == 0:
-        return
-    try:
-        tag = await domain_field.evaluate("el => el.tagName.toLowerCase()")
-    except Exception:  # noqa: BLE001 - falls through to the combobox path below
-        tag = ""
-    if tag == "select":
-        option = domain_field.locator("option").filter(has_text=domain)
-        if await option.count() > 0:
-            value = await option.first.get_attribute("value")
-            if value is not None:
-                await domain_field.select_option(value=value)
-        return
-    await domain_field.click()
-    option = page.get_by_role("option", name=re.compile(re.escape(domain), re.I))
-    if await option.count() == 0:
-        option = page.get_by_text(re.compile(re.escape(domain), re.I))
-    await option.first.click()
+    """Confirmed via a live session (2026-12-14): the domain field on the
+    CreateMailbox form is a native <select id="create_mailbox_domain_select"
+    name="account_domain">. Its <option> *label* text carries surrounding
+    whitespace (presumably padding/alignment in Strato's own markup), but
+    each option's `value` attribute is the exact plain domain string with
+    no whitespace - select by value, not by visible label text, to avoid a
+    whitespace-matching bug."""
+    field = page.locator('#create_mailbox_domain_select, select[name="account_domain"]').first
+    await field.select_option(value=domain)
 
 
 async def _fill_mailbox_password(page: Any, password: str) -> None:
-    """Confirmed via a live screenshot (2026-11-24): the E-Mail-Adresse and
-    Domain fields on this form are properly label-associated (get_by_label
-    matches and fills them fine), but the Passwort field - the one field
-    with its own password-strength-meter widget, unlike the other two -
-    stayed completely empty, silently (get_by_label matched zero elements,
-    so the old fill loop simply never ran), leaving "Postfach anlegen"
-    disabled and the whole step hanging until its click() timed out. Same
-    fallback chain as strato_login_session._find_field: label, then
-    placeholder, then the HTML input type itself, which is the one signal
-    that can't be wrong regardless of how a strength-meter widget wraps the
-    real <input>.
+    """Confirmed via a live session (2026-12-14): the password field on the
+    CreateMailbox form is id="password_input_email_password"
+    name="password_new". Kept the keystroke-by-keystroke typing from the
+    original (pre-ground-truth) implementation rather than a one-shot
+    .fill() - this field has its own password-strength-meter widget that
+    reacts to real per-keystroke input events, and a one-shot .fill() is a
+    well-known class of browser-automation issue with such widgets
+    (confirmed against this exact field id in the live session)."""
+    field = page.locator('#password_input_email_password, input[name="password_new"]').first
+    await field.click()
+    await field.press_sequentially(password)
 
-    A second live run, same day, still showed the field empty even with
-    this fallback chain live - the visible strength-meter bars update live
-    as you type, meaning this widget reacts to real per-keystroke input
-    events; .fill() sets the value in one shot via a lower-level call that
-    a custom-controlled input like this one can silently fail to pick up
-    (a well-known class of browser-automation issue). Click to focus, then
-    type it out character by character instead of filling it in one shot."""
-    pattern = re.compile("Passwort", re.I)
-    fields = page.get_by_label(pattern)
-    if await fields.count() == 0:
-        fields = page.get_by_placeholder(pattern)
-    if await fields.count() == 0:
-        fields = page.locator('input[type="password"]')
-    field_count = await fields.count()
-    for index in range(field_count):
-        field = fields.nth(index)
-        await field.click()
-        await field.press_sequentially(password)
+
+async def _submit_create_mailbox_form(page: Any) -> None:
+    """Confirmed via a live session (2026-12-14): the submit control on the
+    CreateMailbox form is an <input type="submit"> carrying
+    data-piwik-action="create_basic">."""
+    submit = page.locator('input[type="submit"][data-piwik-action="create_basic"]').first
+    await submit.click()
+    await page.wait_for_load_state("load", timeout=20000)
 
 
 async def _create_mailbox(page: Any, *, local_part: str, domain: str, password: str) -> None:
-    await page.get_by_role("button", name=re.compile("Neu anlegen", re.I)).click()
-    await _choose_free_mailbox_tier(page)
-    await page.get_by_label(re.compile("E-Mail-Adresse|Postfachname|^Name$", re.I)).first.fill(local_part)
-
+    await _open_new_mailbox_modal(page)
+    await _click_basic_mailbox_link(page)
+    await _fill_mailbox_local_part(page, local_part)
     await _select_mailbox_domain(page, domain)
-
     await _fill_mailbox_password(page, password)
-
-    await page.get_by_role("button", name=re.compile("Postfach anlegen", re.I)).click()
-    await page.wait_for_load_state("load", timeout=20000)
+    await _submit_create_mailbox_form(page)
     await page.get_by_text(f"{local_part}@{domain}", exact=False).first.wait_for(timeout=10000)
+
+
+async def _scrape_mailbox_rows(page: Any) -> list[dict[str, Any]]:
+    """**Unverified against a live account.** Unlike the create-mailbox
+    selectors above (grounded in the 2026-12-14 session that created two
+    real mailboxes), nobody has inspected the live DOM of the mailbox
+    *listing* table/list on the E-Mail-Verwaltung page - this is a
+    best-effort scrape, written the same way the original create-mailbox
+    code was before it was grounded in a real session: a layered set of
+    guesses, each one logged if it's the one that ends up matching nothing.
+
+    Tries, in order:
+      1. Any <table> on the page: read each row's cells, and treat it as a
+         mailbox row if any cell contains an "@" (an email address). Stops
+         at the first table that yields at least one such row.
+      2. If no table matches, a generic list/card container (role=listitem
+         or a plain <li>) containing an "@", for a card-based UI instead of
+         a table.
+
+    Returns [] rather than raising if nothing matches anywhere, since this
+    is a read-only convenience feature that nothing else depends on
+    completing - a human should verify this against the first live panel
+    visit and tighten these selectors once the real DOM is known."""
+    email_pattern = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+    mailboxes: list[dict[str, Any]] = []
+
+    tables = page.locator("table")
+    table_count = await tables.count()
+    for table_index in range(table_count):
+        table = tables.nth(table_index)
+        rows = table.locator("tbody tr")
+        row_count = await rows.count()
+        if row_count == 0:
+            rows = table.locator("tr")
+            row_count = await rows.count()
+
+        table_mailboxes: list[dict[str, Any]] = []
+        for row_index in range(row_count):
+            row = rows.nth(row_index)
+            cells = row.locator("td")
+            cell_count = await cells.count()
+            if cell_count == 0:
+                continue  # likely a header row (th, not td)
+            texts = [((await cells.nth(cell_index).inner_text()) or "").strip() for cell_index in range(cell_count)]
+            email = next((text for text in texts if email_pattern.search(text)), None)
+            if not email:
+                continue
+            match = email_pattern.search(email)
+            table_mailboxes.append({"email": match.group(0) if match else email, "raw_columns": texts})
+
+        if table_mailboxes:
+            mailboxes = table_mailboxes
+            break
+
+    if mailboxes:
+        return mailboxes
+
+    # No table matched - fall back to a generic list/card container.
+    items = page.locator('[role="listitem"], li')
+    item_count = await items.count()
+    for item_index in range(item_count):
+        text = ((await items.nth(item_index).inner_text()) or "").strip()
+        match = email_pattern.search(text)
+        if match:
+            mailboxes.append({"email": match.group(0), "raw_text": text})
+
+    return mailboxes
+
+
+async def _list_mailboxes(page: Any) -> list[dict[str, Any]]:
+    await _open_email_management(page)
+    return await _scrape_mailbox_rows(page)
+
+
+async def _delete_mailbox(page: Any, *, email_address: str) -> None:
+    """**UNVERIFIED AND DESTRUCTIVE - DO NOT RELY ON THIS WITHOUT MANUAL
+    TESTING AGAINST A DISPOSABLE/TEST MAILBOX FIRST.**
+
+    Deleting a real mailbox is irreversible and affects a paying customer's
+    live email infrastructure, so - by explicit instruction - this flow was
+    written without ever clicking a final "confirm delete" action against
+    any account, live or disposable. The selectors below are a best-effort
+    guess at a mailbox-list -> mailbox detail/edit page -> delete control ->
+    confirmation-dialog flow, modeled on the verified create-mailbox
+    navigation pattern (same EMailManagement entry point) but NOT observed
+    end-to-end against a real DOM.
+
+    A human must manually verify every selector in this function - ideally
+    against a disposable/test mailbox created just for this purpose - before
+    this is trusted in production. See routes/strato_automation.py's
+    POST /mailboxes/delete for the server-side confirm:true safety gate and
+    the frontend's type-to-confirm UI for the additional guard rails around
+    this call."""
+    await _open_email_management(page)
+
+    row = page.get_by_text(email_address, exact=False).first
+    await row.click()
+    await page.wait_for_load_state("load", timeout=20000)
+
+    delete_control = page.get_by_role("button", name=re.compile(r"Postfach l(ö|oe)schen|^l(ö|oe)schen$", re.I)).first
+    if await delete_control.count() == 0:
+        delete_control = page.get_by_text(re.compile(r"Postfach l(ö|oe)schen|^l(ö|oe)schen$", re.I)).first
+    await delete_control.click()
+
+    confirm_button = page.get_by_role(
+        "button", name=re.compile(r"endg(ü|ue)ltig l(ö|oe)schen|l(ö|oe)schen best(ä|ae)tigen|ja.*l(ö|oe)schen", re.I)
+    ).first
+    if await confirm_button.count() == 0:
+        confirm_button = page.get_by_text(
+            re.compile(r"endg(ü|ue)ltig l(ö|oe)schen|l(ö|oe)schen best(ä|ae)tigen|ja.*l(ö|oe)schen", re.I)
+        ).first
+    await confirm_button.click()
+    await page.wait_for_load_state("load", timeout=20000)
 
 
 async def _run_step(page: Any, code: str, awaitable: Any) -> None:
@@ -299,4 +448,117 @@ async def resume_create_mailbox_via_automation(session_id: str, captcha_code: st
         local=params.get("local_part", ""),
         target_domain=params.get("domain", ""),
         password=params.get("password", ""),
+    )
+
+
+async def _finish_list_mailboxes(page: Any, browser: Any, playwright: Any) -> dict[str, Any]:
+    mailboxes: list[dict[str, Any]] = []
+    try:
+
+        async def _scrape() -> None:
+            nonlocal mailboxes
+            mailboxes = await _list_mailboxes(page)
+
+        await _run_step(page, STEP_LIST, _scrape())
+    finally:
+        await browser.close()
+        await playwright.stop()
+    return {"status": "listed", "mailboxes": mailboxes}
+
+
+async def list_mailboxes_via_automation(db: Session) -> dict[str, Any]:
+    """Returns either {"status": "listed", "mailboxes": [...]} or, if
+    Strato's login form shows its CAPTCHA, {"status": "captcha_required",
+    ...} - see create_mailbox_via_automation() above for the same shape.
+
+    **The mailbox-listing scrape itself is unverified against a live
+    account** - see _scrape_mailbox_rows()'s docstring. Only the navigation
+    to the E-Mail-Verwaltung page (_open_email_management()) is grounded in
+    the 2026-12-14 session."""
+    creds = resolve_strato_credentials(db)
+    if not creds.configured:
+        raise HTTPException(status_code=400, detail="strato_automation_not_configured")
+
+    try:
+        outcome = await strato_login_session.begin_login(creds)
+    except strato_login_session.StratoLoginError as exc:
+        raise _map_login_error(exc) from exc
+
+    if isinstance(outcome, strato_login_session.CaptchaRequired):
+        return {
+            "status": "captcha_required",
+            "session_id": outcome.session_id,
+            "captcha_image_base64": outcome.captcha_image_base64,
+        }
+
+    return await _finish_list_mailboxes(outcome.page, outcome.browser, outcome.playwright)
+
+
+async def resume_list_mailboxes_via_automation(session_id: str, captcha_code: str) -> dict[str, Any]:
+    try:
+        outcome = await strato_login_session.resume_login(session_id, captcha_code)
+    except strato_login_session.StratoLoginError as exc:
+        raise _map_login_error(exc) from exc
+    return await _finish_list_mailboxes(outcome.page, outcome.browser, outcome.playwright)
+
+
+async def _finish_delete_mailbox(page: Any, browser: Any, playwright: Any, *, email_address: str) -> dict[str, Any]:
+    try:
+        await _run_step(page, STEP_NAVIGATE, _open_email_management(page))
+        await _run_step(page, STEP_DELETE, _delete_mailbox(page, email_address=email_address))
+    finally:
+        await browser.close()
+        await playwright.stop()
+    return {"status": "deleted", "email_address": email_address}
+
+
+async def delete_mailbox_via_automation(db: Session, *, email_address: str, confirm: bool) -> dict[str, Any]:
+    """**Destructive and irreversible in reality - deletes a real email
+    account.** Callers (routes/strato_automation.py) must already require
+    an explicit confirm:true in the request body before ever calling this;
+    this function re-checks it itself as a second, defense-in-depth gate so
+    this can never run without it even if a future caller forgets to.
+
+    Returns either {"status": "deleted", ...} or, if Strato's login form
+    shows its CAPTCHA, {"status": "captcha_required", ...} - see
+    create_mailbox_via_automation() above for the same shape.
+
+    **The delete flow itself (_delete_mailbox()) is unverified against any
+    live account, by design** - see that function's docstring. Only the
+    navigation to the E-Mail-Verwaltung page is grounded in the 2026-12-14
+    session."""
+    if not confirm:
+        raise HTTPException(status_code=400, detail="confirm_required")
+
+    creds = resolve_strato_credentials(db)
+    if not creds.configured:
+        raise HTTPException(status_code=400, detail="strato_automation_not_configured")
+
+    address = (email_address or "").strip().lower()
+    if not address or "@" not in address:
+        raise HTTPException(status_code=400, detail="validation")
+
+    try:
+        outcome = await strato_login_session.begin_login(creds, extra={"email_address": address})
+    except strato_login_session.StratoLoginError as exc:
+        raise _map_login_error(exc) from exc
+
+    if isinstance(outcome, strato_login_session.CaptchaRequired):
+        return {
+            "status": "captcha_required",
+            "session_id": outcome.session_id,
+            "captcha_image_base64": outcome.captcha_image_base64,
+        }
+
+    return await _finish_delete_mailbox(outcome.page, outcome.browser, outcome.playwright, email_address=address)
+
+
+async def resume_delete_mailbox_via_automation(session_id: str, captcha_code: str) -> dict[str, Any]:
+    try:
+        outcome = await strato_login_session.resume_login(session_id, captcha_code)
+    except strato_login_session.StratoLoginError as exc:
+        raise _map_login_error(exc) from exc
+    params = outcome.extra or {}
+    return await _finish_delete_mailbox(
+        outcome.page, outcome.browser, outcome.playwright, email_address=params.get("email_address", "")
     )

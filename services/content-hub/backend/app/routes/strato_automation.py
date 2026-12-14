@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -12,7 +12,11 @@ from ..i18n import translate
 from ..strato_automation_service import (
     StratoAutomationError,
     create_mailbox_via_automation,
+    delete_mailbox_via_automation,
+    list_mailboxes_via_automation,
     resume_create_mailbox_via_automation,
+    resume_delete_mailbox_via_automation,
+    resume_list_mailboxes_via_automation,
 )
 from ..strato_config_service import (
     clear_stored_strato_config,
@@ -42,6 +46,16 @@ class StratoCreateMailboxRequest(BaseModel):
 class StratoCaptchaResumeRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=64)
     captcha_code: str = Field(..., min_length=1, max_length=32)
+
+
+class StratoDeleteMailboxRequest(BaseModel):
+    email_address: str = Field(..., min_length=3, max_length=320)
+    # Deliberately no `= True` default and no `...` (required-but-missing
+    # would surface as a 422 from pydantic, not the 400 this endpoint's
+    # safety contract promises) - default False so a request that omits
+    # this field entirely is rejected explicitly below, the same as a
+    # request that passes confirm: false.
+    confirm: bool = False
 
 
 @router.get("/status")
@@ -161,3 +175,121 @@ async def post_create_mailbox_captcha(
         actor=user,
     )
     return {"mailbox": result}
+
+
+@router.get("/mailboxes")
+async def get_mailboxes(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_it_master),
+):
+    try:
+        result = await list_mailboxes_via_automation(db)
+    except StratoAutomationError as exc:
+        log_audit(
+            db,
+            entity_type="strato_automation",
+            entity_id="mailboxes",
+            action="list_failed",
+            actor=user,
+            details={"code": exc.code},
+        )
+        return _translated_automation_error(request, exc)
+
+    if result["status"] == "captcha_required":
+        return result
+    return {"mailboxes": result["mailboxes"]}
+
+
+@router.post("/mailboxes/captcha")
+async def post_mailboxes_captcha(
+    payload: StratoCaptchaResumeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_it_master),
+):
+    try:
+        result = await resume_list_mailboxes_via_automation(payload.session_id, payload.captcha_code)
+    except StratoAutomationError as exc:
+        log_audit(
+            db,
+            entity_type="strato_automation",
+            entity_id=payload.session_id,
+            action="list_failed",
+            actor=user,
+            details={"code": exc.code},
+        )
+        return _translated_automation_error(request, exc)
+
+    return {"mailboxes": result["mailboxes"]}
+
+
+@router.post("/mailboxes/delete")
+async def post_delete_mailbox(
+    payload: StratoDeleteMailboxRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_it_master),
+):
+    # Destructive and irreversible in reality - deletes a real email
+    # account. This explicit confirm:true check is the server-side half of
+    # the safety gate (the frontend's type-the-address-to-confirm UI is the
+    # other half, but is only a convenience - this check is what actually
+    # enforces it, so a direct API call without it is rejected here too).
+    if not payload.confirm:
+        raise HTTPException(status_code=400, detail="confirm_required")
+
+    try:
+        result = await delete_mailbox_via_automation(db, email_address=payload.email_address, confirm=payload.confirm)
+    except StratoAutomationError as exc:
+        log_audit(
+            db,
+            entity_type="strato_automation",
+            entity_id=payload.email_address,
+            action="delete_failed",
+            actor=user,
+            details={"code": exc.code},
+        )
+        return _translated_automation_error(request, exc)
+
+    if result["status"] == "captcha_required":
+        return result
+
+    log_audit(
+        db,
+        entity_type="strato_automation",
+        entity_id=payload.email_address,
+        action="mailbox_deleted",
+        actor=user,
+    )
+    return result
+
+
+@router.post("/mailboxes/delete/captcha")
+async def post_delete_mailbox_captcha(
+    payload: StratoCaptchaResumeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_it_master),
+):
+    try:
+        result = await resume_delete_mailbox_via_automation(payload.session_id, payload.captcha_code)
+    except StratoAutomationError as exc:
+        log_audit(
+            db,
+            entity_type="strato_automation",
+            entity_id=payload.session_id,
+            action="delete_failed",
+            actor=user,
+            details={"code": exc.code},
+        )
+        return _translated_automation_error(request, exc)
+
+    log_audit(
+        db,
+        entity_type="strato_automation",
+        entity_id=result.get("email_address", ""),
+        action="mailbox_deleted",
+        actor=user,
+    )
+    return result
