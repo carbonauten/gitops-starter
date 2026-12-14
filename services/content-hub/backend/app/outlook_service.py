@@ -461,6 +461,50 @@ async def cancel_outlook_calendar_event(
     return True
 
 
+async def send_reminder_email(
+    db: Session,
+    *,
+    user_id: str,
+    to_emails: list[str],
+    subject: str,
+    body_html: str,
+) -> bool:
+    """Sends a plain (no attachment) reminder email via Graph's sendMail -
+    used by meeting_service.send_meeting_reminder when the organizer has
+    Outlook mail connected. Same never-blocking convention as
+    create_outlook_calendar_event above: returns False on any failure/no
+    connection instead of raising, since the caller (the reminder job) falls
+    back to mailbox.org and, failing that, simply skips the send."""
+    row = get_user_integration(db, user_id=user_id, provider="outlook")
+    if not row or not row.mail_enabled:
+        return False
+    if not to_emails:
+        return False
+
+    token = await get_outlook_access_token(db, user_id=user_id)
+    if not token:
+        return False
+
+    payload = {
+        "message": {
+            "subject": subject,
+            "body": {"contentType": "HTML", "content": body_html},
+            "toRecipients": [{"emailAddress": {"address": email}} for email in to_emails],
+        },
+        "saveToSentItems": True,
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        response = await client.post(
+            "https://graph.microsoft.com/v1.0/me/sendMail",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=payload,
+        )
+        if response.status_code not in (200, 202):
+            logger.warning("Outlook send reminder mail failed: %s", response.text)
+            return False
+    return True
+
+
 def _require_outlook_mail(db: Session, *, user_id: str):
     row = get_user_integration(db, user_id=user_id, provider="outlook")
     if not row or not row.mail_enabled:

@@ -359,6 +359,12 @@ class Meeting(Base):
     # 0-based position within the series, used to implement "this and all
     # following" (recurrence_index >= this meeting's index).
     recurrence_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Set once the APScheduler reminder job (see main.py/meeting_service.py)
+    # has made its one attempt - successful, skipped (no mail integration
+    # connected) or failed alike - to email the organizer/attendees ahead of
+    # scheduled_at. NULL means "not yet attempted", the filter
+    # find_meetings_needing_reminder uses so a later tick never re-sends.
+    reminder_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     attendees: Mapped[list["MeetingAttendee"]] = relationship(cascade="all, delete-orphan")
 

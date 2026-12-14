@@ -179,6 +179,15 @@ class Settings(BaseSettings):
 
     reputation_crawl_enabled: bool = True
     reputation_crawl_interval_hours: int = 6
+
+    # Controls the APScheduler job in main.py that emails meeting reminders
+    # (see meeting_service.find_meetings_needing_reminder/send_meeting_reminder).
+    # Same on/off convention as reputation_crawl_enabled above - tests disable
+    # it (see tests/conftest.py) so every test that spins up the app via
+    # TestClient doesn't also start a real background scheduler thread.
+    meeting_reminders_enabled: bool = True
+    meeting_reminder_interval_minutes: int = 2
+    meeting_reminder_window_minutes: int = 15
     reputation_brand_terms: str = "carbonauten GmbH,carbonauten,FuckCo2,fuckco2,碳基科技,Elphen AG,elphen"
     reputation_people: str = "Torsten Becker"
     # Skip dated hits older than this by default; 0 (or less) disables the cutoff.
