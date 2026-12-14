@@ -1,178 +1,243 @@
 from __future__ import annotations
 
 import asyncio
-import re
 
 from playwright.async_api import async_playwright
 
-from app.strato_automation_service import _choose_free_mailbox_tier, _fill_mailbox_password, _select_mailbox_domain
+from app.strato_automation_service import (
+    _click_basic_mailbox_link,
+    _create_mailbox,
+    _fill_mailbox_local_part,
+    _fill_mailbox_password,
+    _open_new_mailbox_modal,
+    _select_mailbox_domain,
+    _submit_create_mailbox_form,
+)
 
-# Regression test for a real live failure (confirmed via a live screenshot,
-# 2026-11-24): "Neu anlegen" opens a Basic (free) vs. Business (paid)
-# pricing dialog first, before the actual address/password form - the
-# automation went straight for the address field and got stuck on this
-# blocking dialog. The button renders a short beat after the dialog opens
-# (simulated here via setTimeout, same pattern as the delayed-cookie-banner
-# regression test in test_strato_login_session.py).
-DELAYED_TIER_DIALOG_HTML = """
+# These fixtures model the real DOM captured during a live session
+# (2026-12-14) that created two real mailboxes
+# (christoph.hiemer@carbonauten.com, torsten.becker@carbonauten.com) -
+# unlike the pre-ground-truth fixtures this file used to have, these are no
+# longer guesses from screenshots. In particular:
+#   - "Basic-Postfach anlegen" is an <a class="btn btn-primary">, not a
+#     <button> - _click_basic_mailbox_link() must find it by text, not role.
+#   - the domain <select>'s option *label* text carries surrounding
+#     whitespace, but its `value` attribute is the exact plain domain
+#     string - _select_mailbox_domain() must select by value.
+#   - the real field ids/names (group1/account_name,
+#     create_mailbox_domain_select/account_domain,
+#     password_input_email_password/password_new) and the submit button's
+#     data-piwik-action="create_basic" are reproduced verbatim below.
+
+NEW_MAILBOX_MODAL_HTML = """
 <html><body>
+  <button id="neu-anlegen">+ Neu anlegen</button>
+  <div id="modal" style="display:none">
+    <a href="#" id="basic-link" class="btn btn-primary">Basic-Postfach anlegen</a>
+  </div>
   <script>
-    setTimeout(() => {
-      const el = document.createElement('button');
-      el.textContent = 'Basic-Postfach anlegen';
-      el.onclick = () => { document.body.setAttribute('data-tier', 'basic'); el.remove(); };
-      document.body.appendChild(el);
-    }, 300);
+    document.getElementById('neu-anlegen').addEventListener('click', () => {
+      document.getElementById('modal').style.display = 'block';
+    });
+    document.getElementById('basic-link').addEventListener('click', (event) => {
+      event.preventDefault();
+      window.basicLinkClicked = true;
+    });
   </script>
 </body></html>
 """
 
-NO_TIER_DIALOG_HTML = "<html><body><p>No pricing dialog on this flow</p></body></html>"
 
-
-def test_choose_free_mailbox_tier_clicks_basic_when_dialog_appears():
+def test_open_new_mailbox_modal_opens_on_plus_neu_anlegen_click():
     async def _run():
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True)
             try:
                 page = await browser.new_page()
-                await page.set_content(DELAYED_TIER_DIALOG_HTML)
-                await _choose_free_mailbox_tier(page, timeout=2000)
-                assert await page.locator("body[data-tier='basic']").count() == 1
+                await page.set_content(NEW_MAILBOX_MODAL_HTML)
+                assert await page.locator("#modal").is_hidden()
+                await _open_new_mailbox_modal(page, timeout=2000)
+                assert await page.locator("#modal").is_visible()
             finally:
                 await browser.close()
 
     asyncio.run(_run())
 
 
-# Regression test for a second live failure, same day: with the plain
-# page-level button click above already deployed, a live run still got
-# stuck on exactly this dialog. Pricing/upsell widgets like this one are
-# often served from a separate payment micro-frontend embedded via
-# <iframe>, which page-level locators never see into - verifies the frame
-# fallback actually reaches into one.
-def test_choose_free_mailbox_tier_reaches_into_an_iframe():
+def test_click_basic_mailbox_link_finds_anchor_by_text_not_role():
+    # Regression test for the original (pre-ground-truth) code's wrong
+    # assumption that this control was a <button> - get_by_role("button", ...)
+    # would never match a plain <a>, so this specifically exercises the
+    # text-based locator against an anchor tag.
     async def _run():
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True)
             try:
                 page = await browser.new_page()
-                await page.set_content("<html><body><iframe id='dialog-frame'></iframe></body></html>")
-                frame_element = await page.query_selector("#dialog-frame")
-                frame = await frame_element.content_frame()
-                await frame.set_content(
-                    "<html><body><button onclick=\"document.body.setAttribute('data-tier','basic')\">"
-                    "Basic-Postfach anlegen</button></body></html>"
-                )
-                await _choose_free_mailbox_tier(page, timeout=2000)
-                assert await frame.locator("body[data-tier='basic']").count() == 1
+                await page.set_content(NEW_MAILBOX_MODAL_HTML)
+                await page.locator("#modal").evaluate("el => el.style.display = 'block'")
+                await _click_basic_mailbox_link(page, timeout=2000)
+                assert await page.evaluate("window.basicLinkClicked") is True
             finally:
                 await browser.close()
 
     asyncio.run(_run())
 
 
-def test_choose_free_mailbox_tier_is_a_noop_when_dialog_is_absent():
-    async def _run():
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
-            try:
-                page = await browser.new_page()
-                await page.set_content(NO_TIER_DIALOG_HTML)
-                # Must not raise even though the button never appears.
-                await _choose_free_mailbox_tier(page, timeout=500)
-            finally:
-                await browser.close()
-
-    asyncio.run(_run())
-
-
-NATIVE_SELECT_HTML = """
+CREATE_MAILBOX_FORM_HTML = """
 <html><body>
-  <label for="domain-select">Domain</label>
-  <select id="domain-select">
-    <option value="1">anderedomain.de</option>
-    <option value="2">elphen.ag</option>
+  <input id="group1" name="account_name" />
+  <select id="create_mailbox_domain_select" name="account_domain">
+    <option value="carbonauten.com">  carbonauten.com  </option>
+    <option value="elphen.ag">  elphen.ag  </option>
   </select>
-</body></html>
-"""
-
-CUSTOM_COMBOBOX_HTML = """
-<html><body>
-  <button id="domain-combo" aria-label="Domain" role="combobox" aria-expanded="false">elphen.ag</button>
-  <ul id="domain-listbox" style="display:none" role="listbox">
-    <li role="option">anderedomain.de</li>
-    <li role="option">elphen.ag</li>
-  </ul>
-  <script>
-    document.getElementById('domain-combo').addEventListener('click', () => {
-      document.getElementById('domain-listbox').style.display = 'block';
-    });
-    document.querySelectorAll('#domain-listbox li').forEach((el) => {
-      el.addEventListener('click', () => {
-        document.getElementById('domain-combo').textContent = el.textContent;
-      });
-    });
-  </script>
-</body></html>
-"""
-
-
-async def _run_select(html: str, domain: str) -> dict:
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True)
-        try:
-            page = await browser.new_page()
-            await page.set_content(html)
-            await _select_mailbox_domain(page, domain)
-            if await page.locator("select#domain-select").count() > 0:
-                value = await page.locator("select#domain-select").input_value()
-                return {"kind": "select", "value": value}
-            text = await page.locator("#domain-combo").text_content()
-            return {"kind": "combobox", "text": text}
-        finally:
-            await browser.close()
-
-
-def test_select_mailbox_domain_native_select_picks_matching_option():
-    result = asyncio.run(_run_select(NATIVE_SELECT_HTML, "elphen.ag"))
-    assert result == {"kind": "select", "value": "2"}
-
-
-def test_select_mailbox_domain_custom_combobox_clicks_matching_option():
-    result = asyncio.run(_run_select(CUSTOM_COMBOBOX_HTML, "elphen.ag"))
-    assert result["kind"] == "combobox"
-    assert "elphen.ag" in (result["text"] or "")
-
-
-# Regression test for a third live failure, same day: with the tier dialog
-# and domain picker both fixed, a live run filled E-Mail-Adresse and Domain
-# fine (both are properly label-associated) but left Passwort completely
-# empty - that field has its own password-strength-meter widget, unlike the
-# other two, and apparently isn't label-associated the same way, so
-# get_by_label matched nothing and the old fill loop silently never ran.
-STRENGTH_METER_PASSWORD_HTML = """
-<html><body>
   <div class="strength-meter-widget">
     <span class="floating-label">Passwort</span>
-    <input type="password" />
+    <input id="password_input_email_password" name="password_new" type="password" />
     <div class="bars"></div>
   </div>
+  <input type="submit" data-piwik-action="create_basic" id="submit-btn" />
+  <div id="success" style="display:none"></div>
+  <script>
+    document.getElementById('submit-btn').addEventListener('click', (event) => {
+      event.preventDefault();
+      const local = document.getElementById('group1').value;
+      const domain = document.getElementById('create_mailbox_domain_select').value;
+      const success = document.getElementById('success');
+      success.style.display = 'block';
+      success.textContent = local + '@' + domain + ' wurde angelegt';
+    });
+  </script>
 </body></html>
 """
 
 
-def test_fill_mailbox_password_falls_back_to_input_type_when_label_is_unassociated():
+def test_fill_mailbox_local_part_uses_group1_field():
     async def _run():
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True)
             try:
                 page = await browser.new_page()
-                await page.set_content(STRENGTH_METER_PASSWORD_HTML)
-                assert await page.get_by_label(re.compile("Passwort", re.I)).count() == 0
+                await page.set_content(CREATE_MAILBOX_FORM_HTML)
+                await _fill_mailbox_local_part(page, "sales")
+                assert await page.locator("#group1").input_value() == "sales"
+            finally:
+                await browser.close()
 
+    asyncio.run(_run())
+
+
+def test_select_mailbox_domain_selects_by_value_not_whitespace_padded_label():
+    # Regression test: the option label text is "  carbonauten.com  " (with
+    # surrounding whitespace) - selecting by that label text would be a
+    # whitespace-matching bug. The option's value attribute is the exact
+    # plain domain string, which is what must be used.
+    async def _run():
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.set_content(CREATE_MAILBOX_FORM_HTML)
+                await _select_mailbox_domain(page, "carbonauten.com")
+                value = await page.locator("#create_mailbox_domain_select").input_value()
+                assert value == "carbonauten.com"
+            finally:
+                await browser.close()
+
+    asyncio.run(_run())
+
+
+def test_fill_mailbox_password_types_into_strength_meter_field_by_id():
+    # The password field is wrapped in a password-strength-meter widget that
+    # reacts to real per-keystroke input events - a one-shot .fill() is a
+    # known class of browser-automation issue against such widgets, so this
+    # keeps asserting the keystroke-by-keystroke typing behavior, now
+    # against the real field id captured live.
+    async def _run():
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.set_content(CREATE_MAILBOX_FORM_HTML)
                 await _fill_mailbox_password(page, "a-strong-password-1")
-                assert await page.locator('input[type="password"]').input_value() == "a-strong-password-1"
+                value = await page.locator("#password_input_email_password").input_value()
+                assert value == "a-strong-password-1"
+            finally:
+                await browser.close()
+
+    asyncio.run(_run())
+
+
+def test_submit_create_mailbox_form_clicks_data_piwik_action_submit():
+    async def _run():
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.set_content(CREATE_MAILBOX_FORM_HTML)
+                await page.locator("#group1").fill("sales")
+                await _submit_create_mailbox_form(page)
+                assert await page.locator("#success").is_visible()
+                assert "sales@" in ((await page.locator("#success").inner_text()) or "")
+            finally:
+                await browser.close()
+
+    asyncio.run(_run())
+
+
+# Full flow: "+ Neu anlegen" -> modal -> "Basic-Postfach anlegen" (an <a>,
+# not a <button>) -> the CreateMailbox form fields -> submit. Simulated as
+# one page swapping its own content via onclick handlers (same technique as
+# test_strato_mailbox_navigation.py), since there is no real Strato server
+# to navigate to in a unit test.
+FULL_CREATE_FLOW_HTML = """
+<html><body>
+  <button id="neu-anlegen">+ Neu anlegen</button>
+  <div id="modal" style="display:none">
+    <a href="#" id="basic-link" class="btn btn-primary">Basic-Postfach anlegen</a>
+  </div>
+  <div id="create-form" style="display:none">
+    <input id="group1" name="account_name" />
+    <select id="create_mailbox_domain_select" name="account_domain">
+      <option value="carbonauten.com">  carbonauten.com  </option>
+    </select>
+    <div class="strength-meter-widget">
+      <input id="password_input_email_password" name="password_new" type="password" />
+    </div>
+    <input type="submit" data-piwik-action="create_basic" id="submit-btn" />
+  </div>
+  <div id="success" style="display:none"></div>
+  <script>
+    document.getElementById('neu-anlegen').addEventListener('click', () => {
+      document.getElementById('modal').style.display = 'block';
+    });
+    document.getElementById('basic-link').addEventListener('click', (event) => {
+      event.preventDefault();
+      document.getElementById('modal').style.display = 'none';
+      document.getElementById('create-form').style.display = 'block';
+    });
+    document.getElementById('submit-btn').addEventListener('click', (event) => {
+      event.preventDefault();
+      const local = document.getElementById('group1').value;
+      const domain = document.getElementById('create_mailbox_domain_select').value;
+      const success = document.getElementById('success');
+      success.style.display = 'block';
+      success.textContent = local + '@' + domain + ' wurde angelegt';
+    });
+  </script>
+</body></html>
+"""
+
+
+def test_create_mailbox_runs_full_flow_through_anchor_link_and_real_field_ids():
+    async def _run():
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.set_content(FULL_CREATE_FLOW_HTML)
+                await _create_mailbox(page, local_part="sales", domain="carbonauten.com", password="a-strong-password-1")
+                assert await page.locator("#password_input_email_password").input_value() == "a-strong-password-1"
             finally:
                 await browser.close()
 

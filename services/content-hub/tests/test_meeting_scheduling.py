@@ -8,7 +8,9 @@ from app.meeting_service import (
     build_ics,
     cancel_meeting,
     create_meeting,
+    find_overlapping_meetings,
     get_meeting,
+    list_meeting_history,
     list_recent_meetings,
     list_upcoming_meetings,
     parse_attendee_emails,
@@ -302,3 +304,270 @@ def test_cancel_meeting_fails_once_started(db_session):
         cancel_meeting(db_session, meeting_id=meeting["id"])
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "meeting_already_started"
+
+
+# --- list_meeting_history ----------------------------------------------------
+
+
+def test_history_includes_past_meeting_and_excludes_future(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    past = datetime.now(timezone.utc) - timedelta(hours=3)
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    past_meeting = schedule_meeting(db_session, user=user, title="Old one", scheduled_at=past, duration_minutes=30)
+    future_meeting = schedule_meeting(db_session, user=user, title="Future one", scheduled_at=future, duration_minutes=30)
+
+    history = list_meeting_history(db_session)
+    ids = [m["id"] for m in history]
+    assert past_meeting["id"] in ids
+    assert future_meeting["id"] not in ids
+
+
+def test_history_includes_cancelled_meeting_even_if_in_the_future(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=2)
+    meeting = schedule_meeting(db_session, user=user, title="Cancelled future", scheduled_at=future, duration_minutes=30)
+    cancel_meeting(db_session, meeting_id=meeting["id"])
+
+    history = list_meeting_history(db_session)
+    assert any(m["id"] == meeting["id"] for m in history)
+
+
+def test_history_excludes_instant_meetings(db_session):
+    """Instant/ad-hoc calls (no scheduled_at) are never cancellable and
+    never "past" in the scheduled sense, so they should never show up in
+    history, no matter how old."""
+    user = {"db_id": "user-1", "name": "Mike"}
+    meeting = create_meeting(db_session, user=user, title="Quick sync")
+
+    history = list_meeting_history(db_session)
+    assert not any(m["id"] == meeting["id"] for m in history)
+
+
+def test_history_orders_most_recent_first(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    older = datetime.now(timezone.utc) - timedelta(days=5)
+    newer = datetime.now(timezone.utc) - timedelta(hours=1)
+    older_meeting = schedule_meeting(db_session, user=user, title="Older", scheduled_at=older, duration_minutes=30)
+    newer_meeting = schedule_meeting(db_session, user=user, title="Newer", scheduled_at=newer, duration_minutes=30)
+
+    history = list_meeting_history(db_session)
+    ids = [m["id"] for m in history]
+    assert ids.index(newer_meeting["id"]) < ids.index(older_meeting["id"])
+
+
+def test_history_search_filters_by_title(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    match = schedule_meeting(db_session, user=user, title="Quarterly Planning", scheduled_at=past, duration_minutes=30)
+    other = schedule_meeting(db_session, user=user, title="Standup", scheduled_at=past, duration_minutes=30)
+
+    history = list_meeting_history(db_session, search="planning")
+    ids = [m["id"] for m in history]
+    assert match["id"] in ids
+    assert other["id"] not in ids
+
+
+def test_history_attendee_filter_matches_joined_table(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    match = schedule_meeting(
+        db_session,
+        user=user,
+        title="With Anna",
+        scheduled_at=past,
+        duration_minutes=30,
+        attendee_emails=["anna@example.com"],
+    )
+    other = schedule_meeting(
+        db_session,
+        user=user,
+        title="Without Anna",
+        scheduled_at=past,
+        duration_minutes=30,
+        attendee_emails=["ben@example.com"],
+    )
+
+    history = list_meeting_history(db_session, attendee="anna")
+    ids = [m["id"] for m in history]
+    assert match["id"] in ids
+    assert other["id"] not in ids
+
+
+def test_history_date_range_filter(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    in_range = datetime.now(timezone.utc) - timedelta(days=2)
+    out_of_range = datetime.now(timezone.utc) - timedelta(days=20)
+    in_range_meeting = schedule_meeting(db_session, user=user, title="In range", scheduled_at=in_range, duration_minutes=30)
+    out_of_range_meeting = schedule_meeting(
+        db_session, user=user, title="Out of range", scheduled_at=out_of_range, duration_minutes=30
+    )
+
+    history = list_meeting_history(
+        db_session,
+        date_from=datetime.now(timezone.utc) - timedelta(days=5),
+        date_to=datetime.now(timezone.utc),
+    )
+    ids = [m["id"] for m in history]
+    assert in_range_meeting["id"] in ids
+    assert out_of_range_meeting["id"] not in ids
+
+
+def test_history_status_filter_scheduled_excludes_cancelled(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    kept = schedule_meeting(db_session, user=user, title="Still scheduled", scheduled_at=past, duration_minutes=30)
+    # Cancelled while still in the future (cancel_meeting rejects a meeting
+    # that has already started) - it still belongs in history because it's
+    # cancelled, regardless of when it was scheduled for.
+    cancelled = schedule_meeting(db_session, user=user, title="Was cancelled", scheduled_at=future, duration_minutes=30)
+    cancel_meeting(db_session, meeting_id=cancelled["id"])
+
+    history = list_meeting_history(db_session, status="scheduled")
+    ids = [m["id"] for m in history]
+    assert kept["id"] in ids
+    assert cancelled["id"] not in ids
+
+    only_cancelled = list_meeting_history(db_session, status="cancelled")
+    cancelled_ids = [m["id"] for m in only_cancelled]
+    assert cancelled["id"] in cancelled_ids
+    assert kept["id"] not in cancelled_ids
+
+
+def test_history_pagination_limit_and_offset(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    base = datetime.now(timezone.utc) - timedelta(hours=1)
+    meetings = [
+        schedule_meeting(
+            db_session,
+            user=user,
+            title=f"Past {i}",
+            scheduled_at=base - timedelta(minutes=i),
+            duration_minutes=30,
+        )
+        for i in range(5)
+    ]
+    # most-recent-first => meetings[0] ("Past 0") sorts first, meetings[4] last.
+    expected_order = [m["id"] for m in meetings]
+
+    page1 = list_meeting_history(db_session, limit=2, offset=0)
+    page2 = list_meeting_history(db_session, limit=2, offset=2)
+    assert [m["id"] for m in page1] == expected_order[0:2]
+    assert [m["id"] for m in page2] == expected_order[2:4]
+
+
+# --- search/attendee/date filters on the existing list endpoints ------------
+
+
+def test_upcoming_search_filter(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    match = schedule_meeting(db_session, user=user, title="Budget Review", scheduled_at=future, duration_minutes=30)
+    other = schedule_meeting(db_session, user=user, title="Standup", scheduled_at=future, duration_minutes=30)
+
+    upcoming = list_upcoming_meetings(db_session, search="budget")
+    ids = [m["id"] for m in upcoming]
+    assert match["id"] in ids
+    assert other["id"] not in ids
+
+
+def test_upcoming_attendee_filter(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    match = schedule_meeting(
+        db_session,
+        user=user,
+        title="With carl",
+        scheduled_at=future,
+        duration_minutes=30,
+        attendee_emails=["carl@example.com"],
+    )
+    other = schedule_meeting(db_session, user=user, title="No attendees", scheduled_at=future, duration_minutes=30)
+
+    upcoming = list_upcoming_meetings(db_session, attendee="carl")
+    ids = [m["id"] for m in upcoming]
+    assert match["id"] in ids
+    assert other["id"] not in ids
+
+
+def test_recent_date_range_filter(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    now = datetime.now(timezone.utc)
+    in_range = schedule_meeting(db_session, user=user, title="In range", scheduled_at=now - timedelta(minutes=10), duration_minutes=30)
+
+    recent = list_recent_meetings(
+        db_session,
+        date_from=now - timedelta(hours=1),
+        date_to=now + timedelta(hours=1),
+    )
+    ids = [m["id"] for m in recent]
+    assert in_range["id"] in ids
+
+
+# --- find_overlapping_meetings ------------------------------------------------
+
+
+def test_find_overlapping_meetings_detects_true_overlap(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=2)
+    existing = schedule_meeting(db_session, user=user, title="Existing", scheduled_at=start, duration_minutes=60)
+
+    overlap_start = start + timedelta(minutes=30)
+    conflicts = find_overlapping_meetings(
+        db_session, user_id="user-1", scheduled_at=overlap_start, duration_minutes=30
+    )
+    assert any(c["id"] == existing["id"] for c in conflicts)
+
+
+def test_find_overlapping_meetings_true_negative_for_adjacent_times(db_session):
+    """Back-to-back meetings (one ends exactly when the other starts) must
+    not be flagged as overlapping - [start, end) is half-open."""
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=2)
+    schedule_meeting(db_session, user=user, title="First", scheduled_at=start, duration_minutes=30)
+
+    adjacent_start = start + timedelta(minutes=30)
+    conflicts = find_overlapping_meetings(
+        db_session, user_id="user-1", scheduled_at=adjacent_start, duration_minutes=30
+    )
+    assert conflicts == []
+
+
+def test_find_overlapping_meetings_true_negative_for_other_user(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    other_user = {"db_id": "user-2", "name": "Anna"}
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=2)
+    schedule_meeting(db_session, user=user, title="Mike's meeting", scheduled_at=start, duration_minutes=60)
+
+    conflicts = find_overlapping_meetings(
+        db_session, user_id="user-2", scheduled_at=start, duration_minutes=60
+    )
+    assert conflicts == []
+    _ = other_user  # not otherwise needed; documents intent
+
+
+def test_find_overlapping_meetings_excludes_meeting_being_edited(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=2)
+    meeting = schedule_meeting(db_session, user=user, title="Self", scheduled_at=start, duration_minutes=60)
+
+    conflicts = find_overlapping_meetings(
+        db_session,
+        user_id="user-1",
+        scheduled_at=start,
+        duration_minutes=60,
+        exclude_meeting_id=meeting["id"],
+    )
+    assert conflicts == []
+
+
+def test_find_overlapping_meetings_ignores_cancelled_meetings(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=2)
+    meeting = schedule_meeting(db_session, user=user, title="Cancelled", scheduled_at=start, duration_minutes=60)
+    cancel_meeting(db_session, meeting_id=meeting["id"])
+
+    conflicts = find_overlapping_meetings(
+        db_session, user_id="user-1", scheduled_at=start, duration_minutes=60
+    )
+    assert conflicts == []

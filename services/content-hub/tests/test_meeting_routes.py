@@ -422,3 +422,170 @@ def test_update_meeting_rejects_oversized_attendee_list(auth_client):
         json={"attendees": [f"person{i}@example.com" for i in range(51)]},
     )
     assert response.status_code == 422
+
+
+# --- GET /api/meetings/history -----------------------------------------------
+
+
+def test_history_requires_login(client):
+    response = client.get("/api/meetings/history")
+    assert response.status_code == 401
+
+
+def test_history_returns_past_and_cancelled_meetings(auth_client):
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    past_meeting = _schedule(auth_client, title="Past", scheduled_at=past)
+    future_meeting = _schedule(auth_client, title="Future", scheduled_at=future)
+    cancelled = _schedule(auth_client, title="Cancelled", scheduled_at=future)
+    auth_client.post(f"/api/meetings/{cancelled['id']}/cancel")
+
+    response = auth_client.get("/api/meetings/history")
+    assert response.status_code == 200
+    payload = response.json()
+    ids = [m["id"] for m in payload["meetings"]]
+    assert past_meeting["id"] in ids
+    assert cancelled["id"] in ids
+    assert future_meeting["id"] not in ids
+    assert "has_more" in payload
+
+
+def test_history_search_query_param(auth_client):
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    match = _schedule(auth_client, title="Roadmap Review", scheduled_at=past)
+    other = _schedule(auth_client, title="Daily Standup", scheduled_at=past)
+
+    response = auth_client.get("/api/meetings/history", params={"search": "roadmap"})
+    assert response.status_code == 200
+    ids = [m["id"] for m in response.json()["meetings"]]
+    assert match["id"] in ids
+    assert other["id"] not in ids
+
+
+def test_history_status_query_param(auth_client):
+    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    kept = _schedule(auth_client, title="Kept", scheduled_at=past)
+    # cancel_meeting rejects a meeting that has already started, so this one
+    # is cancelled while still in the future.
+    cancelled = _schedule(auth_client, title="Dropped", scheduled_at=future)
+    auth_client.post(f"/api/meetings/{cancelled['id']}/cancel")
+
+    response = auth_client.get("/api/meetings/history", params={"status": "cancelled"})
+    ids = [m["id"] for m in response.json()["meetings"]]
+    assert cancelled["id"] in ids
+    assert kept["id"] not in ids
+
+
+def test_history_rejects_invalid_status(auth_client):
+    response = auth_client.get("/api/meetings/history", params={"status": "bogus"})
+    assert response.status_code == 422
+
+
+def test_history_pagination_has_more(auth_client):
+    base = datetime.now(timezone.utc) - timedelta(hours=1)
+    for i in range(3):
+        _schedule(auth_client, title=f"Past {i}", scheduled_at=base - timedelta(minutes=i))
+
+    first_page = auth_client.get("/api/meetings/history", params={"limit": 2, "offset": 0})
+    assert first_page.status_code == 200
+    first_payload = first_page.json()
+    assert len(first_payload["meetings"]) == 2
+    assert first_payload["has_more"] is True
+
+    second_page = auth_client.get("/api/meetings/history", params={"limit": 2, "offset": 2})
+    second_payload = second_page.json()
+    assert len(second_payload["meetings"]) == 1
+    assert second_payload["has_more"] is False
+
+
+def test_upcoming_list_has_more_flag(auth_client):
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    for i in range(3):
+        _schedule(auth_client, title=f"Upcoming {i}", scheduled_at=future + timedelta(minutes=i))
+
+    response = auth_client.get("/api/meetings/upcoming", params={"limit": 2})
+    payload = response.json()
+    assert len(payload["meetings"]) == 2
+    assert payload["has_more"] is True
+
+
+# --- POST /api/meetings/check-conflicts --------------------------------------
+
+
+def test_check_conflicts_requires_login(client):
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    response = client.post(
+        "/api/meetings/check-conflicts",
+        json={"scheduled_at": future, "duration_minutes": 30},
+    )
+    assert response.status_code == 401
+
+
+def test_check_conflicts_true_positive(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=3)
+    existing = _schedule(auth_client, title="Existing", scheduled_at=start, duration_minutes=60)
+
+    overlap_start = (start + timedelta(minutes=30)).isoformat()
+    response = auth_client.post(
+        "/api/meetings/check-conflicts",
+        json={"scheduled_at": overlap_start, "duration_minutes": 30},
+    )
+    assert response.status_code == 200
+    conflicts = response.json()["conflicts"]
+    assert any(c["id"] == existing["id"] for c in conflicts)
+
+
+def test_check_conflicts_true_negative_for_non_overlapping_time(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=3)
+    _schedule(auth_client, title="Existing", scheduled_at=start, duration_minutes=30)
+
+    non_overlapping = (start + timedelta(hours=5)).isoformat()
+    response = auth_client.post(
+        "/api/meetings/check-conflicts",
+        json={"scheduled_at": non_overlapping, "duration_minutes": 30},
+    )
+    assert response.status_code == 200
+    assert response.json()["conflicts"] == []
+
+
+def test_check_conflicts_excludes_meeting_being_edited(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=3)
+    meeting = _schedule(auth_client, title="Self", scheduled_at=start, duration_minutes=60)
+
+    response = auth_client.post(
+        "/api/meetings/check-conflicts",
+        json={
+            "scheduled_at": start.isoformat(),
+            "duration_minutes": 60,
+            "exclude_meeting_id": meeting["id"],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["conflicts"] == []
+
+
+def test_scheduling_overlapping_meeting_is_not_blocked(auth_client):
+    """A conflict is informational only - scheduling a second, overlapping
+    meeting must still succeed."""
+    start = datetime.now(timezone.utc) + timedelta(days=1, hours=3)
+    _schedule(auth_client, title="First", scheduled_at=start, duration_minutes=60)
+
+    overlap_start = (start + timedelta(minutes=15)).isoformat()
+    response = auth_client.post(
+        "/api/meetings/schedule",
+        json={"title": "Second", "scheduled_at": overlap_start, "duration_minutes": 30, "attendees": []},
+    )
+    assert response.status_code == 200
+
+
+def test_updating_meeting_into_a_conflict_is_not_blocked(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    _schedule(auth_client, title="First", scheduled_at=start, duration_minutes=60)
+    second = _schedule(auth_client, title="Second", scheduled_at=start + timedelta(hours=3), duration_minutes=30)
+
+    response = auth_client.patch(
+        f"/api/meetings/{second['id']}",
+        json={"scheduled_at": (start + timedelta(minutes=10)).isoformat()},
+    )
+    assert response.status_code == 200

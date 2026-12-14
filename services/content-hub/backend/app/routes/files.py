@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 from uuid import uuid4
@@ -7,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -29,6 +30,77 @@ from ..sharepoint_import_service import import_sharepoint_item_as_file_asset
 from ..storage import delete_upload, read_upload, save_upload
 
 router = APIRouter(prefix="/api/files", tags=["files"])
+
+FileTypeFilter = Literal["document", "image", "pdf", "spreadsheet", "archive", "other"]
+FileSortField = Literal["name", "date", "size", "uploader"]
+SortOrder = Literal["asc", "desc"]
+BrowseScope = Literal["all", "folder"]
+
+# Non-overlapping extension/MIME groupings used by the `file_type` filter.
+# `pdf` is its own bucket and intentionally excluded from `document` so a
+# file never gets double-counted across two categories.
+_FILE_TYPE_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    "pdf": (".pdf",),
+    "image": (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp"),
+    "spreadsheet": (".xlsx", ".xls", ".csv", ".ods"),
+    "archive": (".zip", ".rar", ".7z", ".tar", ".gz"),
+    "document": (".doc", ".docx", ".odt", ".txt", ".rtf"),
+}
+_FILE_TYPE_MIME_PREFIXES: dict[str, tuple[str, ...]] = {
+    "pdf": ("application/pdf",),
+    "image": ("image/",),
+    "spreadsheet": (
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml",
+        "application/vnd.oasis.opendocument.spreadsheet",
+        "text/csv",
+    ),
+    "archive": (
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/x-rar",
+        "application/x-7z-compressed",
+        "application/x-tar",
+        "application/gzip",
+        "application/x-gzip",
+    ),
+    "document": (
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml",
+        "application/vnd.oasis.opendocument.text",
+        "application/rtf",
+        "text/plain",
+    ),
+}
+
+_SORT_COLUMNS = {
+    "name": FileAsset.original_name,
+    "date": FileAsset.created_at,
+    "size": FileAsset.size_bytes,
+    "uploader": FileAsset.uploaded_by_name,
+}
+
+
+def _file_type_condition(file_type: str):
+    """Build the SQLAlchemy condition matching a `file_type` filter bucket.
+
+    `other` means "doesn't match any of the known buckets" - the inverse of
+    every other bucket's condition combined.
+    """
+    known_conditions = []
+    for extensions in _FILE_TYPE_EXTENSIONS.values():
+        known_conditions.extend(FileAsset.original_name.ilike(f"%{ext}") for ext in extensions)
+    for prefixes in _FILE_TYPE_MIME_PREFIXES.values():
+        known_conditions.extend(FileAsset.content_type.ilike(f"{prefix}%") for prefix in prefixes)
+
+    if file_type == "other":
+        return ~or_(*known_conditions)
+
+    extensions = _FILE_TYPE_EXTENSIONS.get(file_type, ())
+    prefixes = _FILE_TYPE_MIME_PREFIXES.get(file_type, ())
+    conditions = [FileAsset.original_name.ilike(f"%{ext}") for ext in extensions]
+    conditions.extend(FileAsset.content_type.ilike(f"{prefix}%") for prefix in prefixes)
+    return or_(*conditions)
 
 
 class FolderCreate(BaseModel):
@@ -56,19 +128,61 @@ def _to_response(file_asset: FileAsset) -> FileSchema:
     )
 
 
-def _platform_browse(db: Session, *, folder_id: str | None, q: str | None) -> dict:
+def _platform_browse(
+    db: Session,
+    *,
+    folder_id: str | None,
+    q: str | None,
+    file_type: str | None = None,
+    uploaded_by: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    sort: str = "date",
+    order: str = "desc",
+    scope: str = "all",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
     current_folder = None
     if folder_id:
         current_folder = get_folder(db, folder_id)
 
-    stmt = select(FileAsset).order_by(FileAsset.created_at.desc())
+    conditions = []
     if folder_id:
-        stmt = stmt.where(FileAsset.folder_id == folder_id)
+        # Always constrain to the folder being navigated - that's basic
+        # folder browsing, not the search/filter feature, so it applies no
+        # matter what `scope` is set to.
+        conditions.append(FileAsset.folder_id == folder_id)
+    elif scope == "folder":
+        # At the root there's no concrete "current folder" id to reuse, so
+        # "only search in this folder" means "only top-level files" here.
+        conditions.append(FileAsset.folder_id.is_(None))
     if q:
         pattern = f"%{q.strip()}%"
-        stmt = stmt.where(or_(FileAsset.original_name.ilike(pattern), FileAsset.folder.ilike(pattern)))
+        conditions.append(or_(FileAsset.original_name.ilike(pattern), FileAsset.folder.ilike(pattern)))
+    if file_type:
+        conditions.append(_file_type_condition(file_type))
+    if uploaded_by:
+        conditions.append(FileAsset.uploaded_by_name.ilike(f"%{uploaded_by.strip()}%"))
+    if date_from:
+        conditions.append(FileAsset.created_at >= datetime.combine(date_from, time.min, tzinfo=timezone.utc))
+    if date_to:
+        # Inclusive of the whole `date_to` day.
+        upper_bound = datetime.combine(date_to, time.min, tzinfo=timezone.utc) + timedelta(days=1)
+        conditions.append(FileAsset.created_at < upper_bound)
+
+    base_stmt = select(FileAsset)
+    for condition in conditions:
+        base_stmt = base_stmt.where(condition)
+
+    total = db.scalar(select(func.count()).select_from(base_stmt.subquery())) or 0
+
+    sort_column = _SORT_COLUMNS.get(sort, FileAsset.created_at)
+    order_fn = asc if order == "asc" else desc
+    stmt = base_stmt.order_by(order_fn(sort_column)).offset(max(offset, 0)).limit(max(limit, 0))
 
     files = db.scalars(stmt).all()
+    has_more = offset + len(files) < total
     tree = build_folder_tree(db)
 
     def find_children(nodes: list[dict], target_id: str | None) -> list[dict]:
@@ -104,6 +218,10 @@ def _platform_browse(db: Session, *, folder_id: str | None, q: str | None) -> di
         "files": [_to_response(file_asset).model_dump() for file_asset in files],
         "folder_tree": tree,
         "mock": False,
+        "total": total,
+        "has_more": has_more,
+        "limit": limit,
+        "offset": offset,
     }
 
 
@@ -172,12 +290,34 @@ async def browse_files(
     source: Literal["platform", "sharepoint", "onedrive"] = Query(default="platform"),
     item_id: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    file_type: Optional[FileTypeFilter] = Query(default=None),
+    uploaded_by: Optional[str] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    sort: FileSortField = Query(default="date"),
+    order: SortOrder = Query(default="desc"),
+    scope: BrowseScope = Query(default="all"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     user: dict = Depends(get_current_user),
 ) -> dict:
     if source == "platform":
         folder_id = None if not item_id or item_id == "root" else item_id
-        return _platform_browse(db, folder_id=folder_id, q=q)
+        return _platform_browse(
+            db,
+            folder_id=folder_id,
+            q=q,
+            file_type=file_type,
+            uploaded_by=uploaded_by,
+            date_from=date_from,
+            date_to=date_to,
+            sort=sort,
+            order=order,
+            scope=scope,
+            limit=limit,
+            offset=offset,
+        )
     if source == "sharepoint":
         return await browse_sharepoint(item_id)
     return await browse_onedrive(
@@ -218,10 +358,32 @@ def list_files(
     q: Optional[str] = Query(default=None),
     folder: Optional[str] = Query(default=None),
     folder_id: Optional[str] = Query(default=None),
+    file_type: Optional[FileTypeFilter] = Query(default=None),
+    uploaded_by: Optional[str] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    sort: FileSortField = Query(default="date"),
+    order: SortOrder = Query(default="desc"),
+    scope: BrowseScope = Query(default="all"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _user: dict = Depends(get_current_user),
 ) -> dict:
-    browse = _platform_browse(db, folder_id=folder_id, q=q)
+    browse = _platform_browse(
+        db,
+        folder_id=folder_id,
+        q=q,
+        file_type=file_type,
+        uploaded_by=uploaded_by,
+        date_from=date_from,
+        date_to=date_to,
+        sort=sort,
+        order=order,
+        scope=scope,
+        limit=limit,
+        offset=offset,
+    )
     if folder and not folder_id:
         browse["files"] = [
             file
@@ -232,6 +394,8 @@ def list_files(
         "files": browse["files"],
         "folders": sorted(db.scalars(select(FileAsset.folder).distinct()).all()),
         "folder_tree": browse.get("folder_tree", []),
+        "total": browse.get("total"),
+        "has_more": browse.get("has_more"),
     }
 
 

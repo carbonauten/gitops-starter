@@ -139,6 +139,27 @@ export type FileBrowseResult = {
   files: FileBrowseItem[];
   folder_tree?: FileFolderNode[];
   mock?: boolean;
+  total?: number;
+  has_more?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+export type FileTypeFilter = "document" | "image" | "pdf" | "spreadsheet" | "archive" | "other";
+export type FileSortField = "name" | "date" | "size" | "uploader";
+export type SortOrder = "asc" | "desc";
+export type FileBrowseScope = "all" | "folder";
+
+export type FileBrowseFilters = {
+  fileType?: FileTypeFilter;
+  uploadedBy?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  sort?: FileSortField;
+  order?: SortOrder;
+  scope?: FileBrowseScope;
+  limit?: number;
+  offset?: number;
 };
 
 export type FileSource = {
@@ -1016,14 +1037,60 @@ export type Meeting = {
   ics_url: string;
 };
 
-export async function fetchMeetings(): Promise<Meeting[]> {
-  const payload = await request<{ meetings: Meeting[] }>("/api/meetings");
-  return payload.meetings;
+export type MeetingListFilters = {
+  search?: string;
+  attendee?: string;
+  date_from?: string;
+  date_to?: string;
+  status?: "scheduled" | "cancelled" | "all";
+  limit?: number;
+  offset?: number;
+};
+
+export type MeetingListResult = {
+  meetings: Meeting[];
+  has_more: boolean;
+};
+
+function meetingListQuery(filters?: MeetingListFilters): string {
+  const params = new URLSearchParams();
+  if (filters?.search) params.set("search", filters.search);
+  if (filters?.attendee) params.set("attendee", filters.attendee);
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.limit) params.set("limit", String(filters.limit));
+  if (filters?.offset) params.set("offset", String(filters.offset));
+  return params.toString();
 }
 
-export async function fetchUpcomingMeetings(): Promise<Meeting[]> {
-  const payload = await request<{ meetings: Meeting[] }>("/api/meetings/upcoming");
-  return payload.meetings;
+export async function fetchMeetings(filters?: MeetingListFilters): Promise<MeetingListResult> {
+  const query = meetingListQuery(filters);
+  return request<MeetingListResult>(`/api/meetings${query ? `?${query}` : ""}`);
+}
+
+export async function fetchUpcomingMeetings(filters?: MeetingListFilters): Promise<MeetingListResult> {
+  const query = meetingListQuery(filters);
+  return request<MeetingListResult>(`/api/meetings/upcoming${query ? `?${query}` : ""}`);
+}
+
+export async function fetchMeetingHistory(filters?: MeetingListFilters): Promise<MeetingListResult> {
+  const query = meetingListQuery(filters);
+  return request<MeetingListResult>(`/api/meetings/history${query ? `?${query}` : ""}`);
+}
+
+export type MeetingConflict = { id: string; title: string; scheduled_at: string };
+
+export async function checkMeetingConflicts(payload: {
+  scheduled_at: string;
+  duration_minutes: number;
+  exclude_meeting_id?: string;
+}): Promise<MeetingConflict[]> {
+  const result = await request<{ conflicts: MeetingConflict[] }>("/api/meetings/check-conflicts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return result.conflicts;
 }
 
 export async function createMeeting(title = ""): Promise<Meeting> {
@@ -1212,10 +1279,20 @@ export async function browseFiles(
   source: FileSource["id"],
   itemId?: string,
   q?: string,
+  filters?: FileBrowseFilters,
 ): Promise<FileBrowseResult> {
   const params = new URLSearchParams({ source });
   if (itemId) params.set("item_id", itemId);
   if (q) params.set("q", q);
+  if (filters?.fileType) params.set("file_type", filters.fileType);
+  if (filters?.uploadedBy) params.set("uploaded_by", filters.uploadedBy);
+  if (filters?.dateFrom) params.set("date_from", filters.dateFrom);
+  if (filters?.dateTo) params.set("date_to", filters.dateTo);
+  if (filters?.sort) params.set("sort", filters.sort);
+  if (filters?.order) params.set("order", filters.order);
+  if (filters?.scope) params.set("scope", filters.scope);
+  if (typeof filters?.limit === "number") params.set("limit", String(filters.limit));
+  if (typeof filters?.offset === "number") params.set("offset", String(filters.offset));
   return request<FileBrowseResult>(`/api/files/browse?${params.toString()}`);
 }
 
@@ -3148,6 +3225,87 @@ export async function resumeStratoMailboxCaptcha(sessionId: string, captchaCode:
     { session_id: sessionId, captcha_code: captchaCode },
   );
   return body.mailbox;
+}
+
+// The mailbox-listing scrape behind this is explicitly unverified against a
+// live Strato account (see _scrape_mailbox_rows() in
+// strato_automation_service.py) - nobody has inspected the real listing
+// table/list DOM yet. raw_columns/raw_text are passed through so a human
+// can tell what the scraper actually saw if it ever returns something odd.
+export type StratoMailboxListing = {
+  email: string;
+  raw_columns?: string[];
+  raw_text?: string;
+};
+
+export type StratoMailboxListOutcome = { status: "listed"; mailboxes: StratoMailboxListing[] } | StratoCaptchaRequired;
+
+async function _stratoAutomationGet<T>(url: string, timeoutMs = 60000): Promise<T> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { method: "GET", credentials: "include", signal: controller.signal });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new StratoAutomationApiError(body.error || "Request failed", body.code || "error", body.screenshot_base64 || null);
+    }
+    return body as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+export async function fetchStratoMailboxes(): Promise<StratoMailboxListOutcome> {
+  const body = await _stratoAutomationGet<Record<string, unknown>>("/api/strato-automation/mailboxes");
+  if (body.status === "captcha_required") return body as StratoCaptchaRequired;
+  return { status: "listed", mailboxes: body.mailboxes as StratoMailboxListing[] };
+}
+
+export async function resumeStratoMailboxesCaptcha(
+  sessionId: string,
+  captchaCode: string,
+): Promise<StratoMailboxListing[]> {
+  const body = await _stratoAutomationFetch<{ mailboxes: StratoMailboxListing[] }>(
+    "/api/strato-automation/mailboxes/captcha",
+    { session_id: sessionId, captcha_code: captchaCode },
+  );
+  return body.mailboxes;
+}
+
+// Destructive and irreversible in reality (deletes a real email account) -
+// the backend requires an explicit confirm:true in the body (rejected with
+// 400 otherwise, enforced server-side, not just by this helper's
+// signature) and the delete flow itself is unverified against any live
+// account - see delete_mailbox_via_automation()'s docstring in
+// strato_automation_service.py. The frontend's own type-to-confirm UI
+// (ImapMailPage.tsx) is an additional safety net on top of that, not a
+// replacement for it.
+export type StratoMailboxDeleteResult = { status: "deleted"; email_address: string };
+export type StratoMailboxDeleteOutcome = StratoMailboxDeleteResult | StratoCaptchaRequired;
+
+export async function deleteStratoMailboxAutomated(emailAddress: string): Promise<StratoMailboxDeleteOutcome> {
+  const body = await _stratoAutomationFetch<Record<string, unknown>>("/api/strato-automation/mailboxes/delete", {
+    email_address: emailAddress,
+    confirm: true,
+  });
+  if (body.status === "captcha_required") return body as StratoCaptchaRequired;
+  return body as StratoMailboxDeleteResult;
+}
+
+export async function resumeStratoMailboxDeleteCaptcha(
+  sessionId: string,
+  captchaCode: string,
+): Promise<StratoMailboxDeleteResult> {
+  const body = await _stratoAutomationFetch<StratoMailboxDeleteResult>(
+    "/api/strato-automation/mailboxes/delete/captcha",
+    { session_id: sessionId, captcha_code: captchaCode },
+  );
+  return body;
 }
 
 // WordPress management reuses the Strato customer login already stored for
