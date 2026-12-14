@@ -14,6 +14,20 @@ def _build_raw_message() -> bytes:
     return msg.as_bytes()
 
 
+def _build_raw_message_dated(subject: str, date_str: str, *, message_id: str = "", references: str = "") -> bytes:
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = "Sender <sender@test.de>"
+    msg["To"] = "empfaenger@test.de"
+    msg["Date"] = date_str
+    if message_id:
+        msg["Message-ID"] = message_id
+    if references:
+        msg["References"] = references
+    msg.set_content("Text.")
+    return msg.as_bytes()
+
+
 def _build_raw_message_with_attachment() -> bytes:
     msg = EmailMessage()
     msg["Subject"] = "Mit Anhang"
@@ -75,6 +89,45 @@ class FakeImapConnection:
                 f"BODY[] {{{len(self.full_raw)}}}"
             ).encode()
             return "OK", [(meta, self.full_raw), b")"]
+        raise AssertionError(f"unexpected uid command: {command}")
+
+    def close(self):
+        pass
+
+    def logout(self):
+        pass
+
+
+class FakeMultiFolderImapConnection:
+    """Like FakeImapConnection, but returns a different (uids, raw message)
+    pair depending on whichever folder was most recently select()-ed - used
+    to exercise all_folders=True search, which selects multiple folders in
+    turn within a single connection."""
+
+    def __init__(self, folder_messages: dict[str, tuple[list[bytes], bytes]]):
+        self.folder_messages = folder_messages
+        self.current_folder: str | None = None
+        self.select_calls: list[str] = []
+
+    def select(self, folder, readonly=True):
+        self.current_folder = folder
+        self.select_calls.append(folder)
+        return "OK", [b"1"]
+
+    def list(self, directory='""', pattern="*"):
+        return "OK", [f'(\\HasNoChildren) "/" "{name}"'.encode() for name in self.folder_messages]
+
+    def uid(self, command, *args):
+        uids, full_raw = self.folder_messages.get(self.current_folder, ([], b""))
+        if command == "search":
+            return "OK", [b" ".join(uids)]
+        if command == "fetch":
+            uid = args[0]
+            meta = (
+                f'{uid.decode()} (FLAGS (\\Seen) BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" '
+                f"123 5) BODY[] {{{len(full_raw)}}}"
+            ).encode()
+            return "OK", [(meta, full_raw), b")"]
         raise AssertionError(f"unexpected uid command: {command}")
 
     def close(self):
@@ -438,5 +491,290 @@ def test_update_account_rejects_bad_new_password_without_saving(it_auth_client):
 
     unchanged = it_auth_client.get("/api/imap-mail/accounts").json()["accounts"]
     assert any(entry["label"] == "Info (Strato)" for entry in unchanged)
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+# --- Search filters: body text, date range, unread-only, all-folders -------
+
+
+def test_list_messages_search_body_uses_text_criterion(it_auth_client):
+    account = _create_account(it_auth_client)
+    fake_conn = FakeImapConnection(uids=[b"1"], full_raw=_build_raw_message())
+
+    with patch("app.imap_mail_service._connect", return_value=fake_conn):
+        response = it_auth_client.get(
+            f"/api/imap-mail/accounts/{account['id']}/messages",
+            params={"q": "Rechnung", "search_body": "true"},
+        )
+    assert response.status_code == 200
+    criteria = fake_conn.search_calls[-1]
+    assert "TEXT" in criteria
+    assert '"Rechnung"' in criteria
+    assert "SUBJECT" not in criteria
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_list_messages_date_range_and_unread_only(it_auth_client):
+    account = _create_account(it_auth_client)
+    fake_conn = FakeImapConnection(uids=[b"1"], full_raw=_build_raw_message())
+
+    with patch("app.imap_mail_service._connect", return_value=fake_conn):
+        response = it_auth_client.get(
+            f"/api/imap-mail/accounts/{account['id']}/messages",
+            params={"date_from": "2024-01-01", "date_to": "2024-02-01", "unread_only": "true"},
+        )
+    assert response.status_code == 200
+    criteria = fake_conn.search_calls[-1]
+    assert "UNSEEN" in criteria
+    assert "SINCE" in criteria
+    assert "01-Jan-2024" in criteria
+    assert "BEFORE" in criteria
+    assert "01-Feb-2024" in criteria
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_list_messages_all_folders_merges_and_sorts_by_date(it_auth_client):
+    account = _create_account(it_auth_client)
+    inbox_raw = _build_raw_message_dated("Inbox Nachricht", "Mon, 01 Jan 2024 10:00:00 +0000")
+    sent_raw = _build_raw_message_dated("Sent Nachricht", "Tue, 02 Jan 2024 10:00:00 +0000")
+    fake_conn = FakeMultiFolderImapConnection({"INBOX": ([b"1"], inbox_raw), "Sent": ([b"2"], sent_raw)})
+
+    with patch("app.imap_mail_service._connect", return_value=fake_conn):
+        response = it_auth_client.get(
+            f"/api/imap-mail/accounts/{account['id']}/messages",
+            params={"folder": "all"},
+        )
+    assert response.status_code == 200
+    messages = response.json()["messages"]
+    assert [m["subject"] for m in messages] == ["Sent Nachricht", "Inbox Nachricht"]
+    assert {m["folder"] for m in messages} == {"INBOX", "Sent"}
+    assert set(fake_conn.select_calls) == {"INBOX", "Sent"}
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_get_message_includes_threading_headers(it_auth_client):
+    account = _create_account(it_auth_client)
+    raw = _build_raw_message_dated(
+        "Thema", "Mon, 01 Jan 2024 10:00:00 +0000", message_id="<abc@test.de>", references="<zzz@test.de>"
+    )
+    fake_conn = FakeImapConnection(uids=[b"1"], full_raw=raw)
+
+    with patch("app.imap_mail_service._connect", return_value=fake_conn):
+        detail = it_auth_client.get(f"/api/imap-mail/accounts/{account['id']}/messages/1")
+    assert detail.status_code == 200
+    message = detail.json()["message"]
+    assert message["message_id"] == "<abc@test.de>"
+    assert message["references"] == "<zzz@test.de>"
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+# --- Sending / replying ------------------------------------------------------
+
+
+def test_editor_cannot_send_mail(auth_client):
+    response = auth_client.post(
+        "/api/imap-mail/accounts/some-id/send",
+        json={"to": ["x@test.de"], "subject": "x", "body_text": "y"},
+    )
+    assert response.status_code == 403
+
+
+def test_send_message_success(it_auth_client):
+    account = _create_account(it_auth_client)  # imap.strato.de, use_ssl=True -> derives smtp.strato.de:465 SSL
+
+    with patch("app.smtp_mail_service.smtplib.SMTP_SSL") as mock_smtp_ssl:
+        mock_client = mock_smtp_ssl.return_value
+        response = it_auth_client.post(
+            f"/api/imap-mail/accounts/{account['id']}/send",
+            json={"to": ["someone@example.com"], "subject": "Hallo", "body_text": "Testtext"},
+        )
+    assert response.status_code == 202
+    mock_smtp_ssl.assert_called_once_with("smtp.strato.de", 465, timeout=15)
+    assert mock_client.login.call_args.args == ("info@carbonauten.com", "super-secret")
+    assert mock_client.quit.called
+
+    sent_message = mock_client.send_message.call_args.args[0]
+    assert sent_message["To"] == "someone@example.com"
+    assert sent_message["Subject"] == "Hallo"
+    assert "info@carbonauten.com" in sent_message["From"]
+    assert sent_message.get_content().strip() == "Testtext"
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_send_message_with_cc_addresses_all_recipients(it_auth_client):
+    account = _create_account(it_auth_client)
+
+    with patch("app.smtp_mail_service.smtplib.SMTP_SSL") as mock_smtp_ssl:
+        mock_client = mock_smtp_ssl.return_value
+        response = it_auth_client.post(
+            f"/api/imap-mail/accounts/{account['id']}/send",
+            json={"to": ["a@test.de"], "cc": ["b@test.de"], "subject": "Hi", "body_text": "Text"},
+        )
+    assert response.status_code == 202
+    sent_message = mock_client.send_message.call_args.args[0]
+    assert sent_message["Cc"] == "b@test.de"
+    to_addrs = mock_client.send_message.call_args.kwargs["to_addrs"]
+    assert set(to_addrs) == {"a@test.de", "b@test.de"}
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_send_message_requires_at_least_one_recipient(it_auth_client):
+    account = _create_account(it_auth_client)
+    response = it_auth_client.post(
+        f"/api/imap-mail/accounts/{account['id']}/send",
+        json={"to": [], "subject": "x", "body_text": "y"},
+    )
+    assert response.status_code == 422
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_send_message_fails_when_smtp_cannot_be_derived(it_auth_client):
+    with patch("app.imap_mail_service._connect", return_value=FakeImapConnection(uids=[], full_raw=b"")):
+        response = it_auth_client.post(
+            "/api/imap-mail/accounts",
+            json={
+                "label": "Custom host",
+                "host": "mail.example.com",
+                "port": 993,
+                "use_ssl": True,
+                "username": "someone@example.com",
+                "password": "secret12345",
+                "folder": "INBOX",
+            },
+        )
+    assert response.status_code == 201
+    account = response.json()["account"]
+
+    response = it_auth_client.post(
+        f"/api/imap-mail/accounts/{account['id']}/send",
+        json={"to": ["x@test.de"], "subject": "Hi", "body_text": "Text"},
+    )
+    assert response.status_code == 400
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_send_message_respects_explicit_smtp_override(it_auth_client):
+    with patch("app.imap_mail_service._connect", return_value=FakeImapConnection(uids=[], full_raw=b"")):
+        response = it_auth_client.post(
+            "/api/imap-mail/accounts",
+            json={
+                "label": "Custom SMTP",
+                "host": "imap.strato.de",
+                "port": 993,
+                "use_ssl": True,
+                "username": "info@carbonauten.com",
+                "password": "super-secret",
+                "folder": "INBOX",
+                "smtp_host": "smtp.example.org",
+                "smtp_port": 587,
+                "smtp_use_ssl": False,
+            },
+        )
+    assert response.status_code == 201
+    account = response.json()["account"]
+    assert account["smtp_host"] == "smtp.example.org"
+
+    with patch("app.smtp_mail_service.smtplib.SMTP") as mock_smtp:
+        mock_client = mock_smtp.return_value
+        response = it_auth_client.post(
+            f"/api/imap-mail/accounts/{account['id']}/send",
+            json={"to": ["x@test.de"], "subject": "Hi", "body_text": "Text"},
+        )
+    assert response.status_code == 202
+    mock_smtp.assert_called_once_with("smtp.example.org", 587, timeout=15)
+    assert mock_client.starttls.called
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_reply_message_sets_rfc5322_threading_headers(it_auth_client):
+    account = _create_account(it_auth_client)
+    raw = _build_raw_message_dated(
+        "Frage zum Angebot",
+        "Mon, 01 Jan 2024 10:00:00 +0000",
+        message_id="<orig123@test.de>",
+    )
+    fake_conn = FakeImapConnection(uids=[b"1"], full_raw=raw)
+
+    with (
+        patch("app.imap_mail_service._connect", return_value=fake_conn),
+        patch("app.smtp_mail_service.smtplib.SMTP_SSL") as mock_smtp_ssl,
+    ):
+        mock_client = mock_smtp_ssl.return_value
+        response = it_auth_client.post(
+            f"/api/imap-mail/accounts/{account['id']}/messages/1/reply",
+            json={"body_text": "Vielen Dank, hier die Antwort."},
+        )
+    assert response.status_code == 202
+    sent_message = mock_client.send_message.call_args.args[0]
+    assert sent_message["Subject"] == "Re: Frage zum Angebot"
+    assert sent_message["In-Reply-To"] == "<orig123@test.de>"
+    assert sent_message["References"] == "<orig123@test.de>"
+    # original sender ("Sender <sender@test.de>" per _build_raw_message_dated) becomes the reply recipient
+    assert sent_message["To"] == "sender@test.de"
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_reply_message_does_not_double_prefix_subject(it_auth_client):
+    account = _create_account(it_auth_client)
+    raw = _build_raw_message_dated(
+        "Re: Frage zum Angebot",
+        "Mon, 01 Jan 2024 10:00:00 +0000",
+        message_id="<orig456@test.de>",
+        references="<root@test.de>",
+    )
+    fake_conn = FakeImapConnection(uids=[b"1"], full_raw=raw)
+
+    with (
+        patch("app.imap_mail_service._connect", return_value=fake_conn),
+        patch("app.smtp_mail_service.smtplib.SMTP_SSL") as mock_smtp_ssl,
+    ):
+        mock_client = mock_smtp_ssl.return_value
+        response = it_auth_client.post(
+            f"/api/imap-mail/accounts/{account['id']}/messages/1/reply",
+            json={"body_text": "Noch eine Antwort."},
+        )
+    assert response.status_code == 202
+    sent_message = mock_client.send_message.call_args.args[0]
+    assert sent_message["Subject"] == "Re: Frage zum Angebot"
+    assert sent_message["References"] == "<root@test.de> <orig456@test.de>"
+
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_reply_message_with_explicit_to_and_cc_override(it_auth_client):
+    account = _create_account(it_auth_client)
+    raw = _build_raw_message_dated(
+        "Frage", "Mon, 01 Jan 2024 10:00:00 +0000", message_id="<orig789@test.de>"
+    )
+    fake_conn = FakeImapConnection(uids=[b"1"], full_raw=raw)
+
+    with (
+        patch("app.imap_mail_service._connect", return_value=fake_conn),
+        patch("app.smtp_mail_service.smtplib.SMTP_SSL") as mock_smtp_ssl,
+    ):
+        mock_client = mock_smtp_ssl.return_value
+        response = it_auth_client.post(
+            f"/api/imap-mail/accounts/{account['id']}/messages/1/reply",
+            json={
+                "body_text": "Antwort an alle.",
+                "to": ["override@test.de"],
+                "cc": ["cc1@test.de", "cc2@test.de"],
+            },
+        )
+    assert response.status_code == 202
+    sent_message = mock_client.send_message.call_args.args[0]
+    assert sent_message["To"] == "override@test.de"
+    assert sent_message["Cc"] == "cc1@test.de, cc2@test.de"
 
     it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")

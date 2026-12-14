@@ -2854,6 +2854,9 @@ export type ImapAccount = {
   use_ssl: boolean;
   username: string;
   folder: string;
+  smtp_host: string | null;
+  smtp_port: number | null;
+  smtp_use_ssl: boolean | null;
   created_by_name: string;
   created_at: string | null;
 };
@@ -2871,6 +2874,10 @@ export type ImapMailSummary = {
   preview: string;
   is_read: boolean;
   has_attachments: boolean;
+  // Present on every result; only meaningfully different per-row when the
+  // search spans all folders - needed to fetch/reply to that exact message,
+  // since a UID is only unique within a single folder.
+  folder?: string;
 };
 
 export type ImapAttachment = {
@@ -2886,6 +2893,8 @@ export type ImapMailMessage = ImapMailSummary & {
   body: string;
   body_type: "html" | "text";
   attachments: ImapAttachment[];
+  message_id?: string | null;
+  references?: string | null;
 };
 
 export type ImapFolder = {
@@ -2928,6 +2937,9 @@ export async function createImapAccount(payload: {
   username: string;
   password: string;
   folder?: string;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_use_ssl?: boolean | null;
 }): Promise<ImapAccount> {
   const response = await request<{ account: ImapAccount }>("/api/imap-mail/accounts", {
     method: "POST",
@@ -2946,6 +2958,9 @@ export async function updateImapAccount(
     username: string;
     password?: string;
     folder?: string;
+    smtp_host?: string | null;
+    smtp_port?: number | null;
+    smtp_use_ssl?: boolean | null;
   },
 ): Promise<ImapAccount> {
   const response = await request<{ account: ImapAccount }>(
@@ -2964,11 +2979,31 @@ export async function deleteImapAccount(accountId: string): Promise<void> {
 
 export async function fetchImapMessages(
   accountId: string,
-  options?: { top?: number; q?: string; folder?: string },
+  options?: {
+    top?: number;
+    q?: string;
+    folder?: string;
+    searchBody?: boolean;
+    dateFrom?: string;
+    dateTo?: string;
+    unreadOnly?: boolean;
+    allFolders?: boolean;
+  },
 ): Promise<ImapMailSummary[]> {
   const params = new URLSearchParams({ top: String(options?.top || 30) });
   if (options?.q?.trim()) params.set("q", options.q.trim());
-  if (options?.folder) params.set("folder", options.folder);
+  // "all" is the backend's sentinel for "search every selectable folder"
+  // (see routes/imap_mail.py) - allFolders takes priority over a specific
+  // folder, since the two are mutually exclusive in the UI.
+  if (options?.allFolders) {
+    params.set("folder", "all");
+  } else if (options?.folder) {
+    params.set("folder", options.folder);
+  }
+  if (options?.searchBody) params.set("search_body", "true");
+  if (options?.dateFrom) params.set("date_from", options.dateFrom);
+  if (options?.dateTo) params.set("date_to", options.dateTo);
+  if (options?.unreadOnly) params.set("unread_only", "true");
   const payload = await request<{ messages: ImapMailSummary[] }>(
     `/api/imap-mail/accounts/${encodeURIComponent(accountId)}/messages?${params}`,
   );
@@ -3046,6 +3081,53 @@ export async function translateImapMailMessage(
     45000,
   );
   return payload.translation;
+}
+
+export type ImapComposePayload = {
+  to: string[];
+  cc?: string[];
+  subject: string;
+  bodyText: string;
+};
+
+export async function sendImapMail(accountId: string, payload: ImapComposePayload): Promise<void> {
+  await request(`/api/imap-mail/accounts/${encodeURIComponent(accountId)}/send`, {
+    method: "POST",
+    body: JSON.stringify({
+      to: payload.to,
+      cc: payload.cc || [],
+      subject: payload.subject,
+      body_text: payload.bodyText,
+    }),
+  });
+}
+
+export type ImapReplyPayload = {
+  bodyText: string;
+  to?: string[];
+  cc?: string[];
+  subject?: string;
+  folder?: string;
+};
+
+export async function replyImapMail(
+  accountId: string,
+  messageId: string,
+  payload: ImapReplyPayload,
+): Promise<void> {
+  await request(
+    `/api/imap-mail/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(messageId)}/reply`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        body_text: payload.bodyText,
+        to: payload.to,
+        cc: payload.cc || [],
+        subject: payload.subject,
+        folder: payload.folder || "",
+      }),
+    },
+  );
 }
 
 export type StratoAutomationStatus = {
@@ -3163,6 +3245,87 @@ export async function resumeStratoMailboxCaptcha(sessionId: string, captchaCode:
     { session_id: sessionId, captcha_code: captchaCode },
   );
   return body.mailbox;
+}
+
+// The mailbox-listing scrape behind this is explicitly unverified against a
+// live Strato account (see _scrape_mailbox_rows() in
+// strato_automation_service.py) - nobody has inspected the real listing
+// table/list DOM yet. raw_columns/raw_text are passed through so a human
+// can tell what the scraper actually saw if it ever returns something odd.
+export type StratoMailboxListing = {
+  email: string;
+  raw_columns?: string[];
+  raw_text?: string;
+};
+
+export type StratoMailboxListOutcome = { status: "listed"; mailboxes: StratoMailboxListing[] } | StratoCaptchaRequired;
+
+async function _stratoAutomationGet<T>(url: string, timeoutMs = 60000): Promise<T> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { method: "GET", credentials: "include", signal: controller.signal });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new StratoAutomationApiError(body.error || "Request failed", body.code || "error", body.screenshot_base64 || null);
+    }
+    return body as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+export async function fetchStratoMailboxes(): Promise<StratoMailboxListOutcome> {
+  const body = await _stratoAutomationGet<Record<string, unknown>>("/api/strato-automation/mailboxes");
+  if (body.status === "captcha_required") return body as StratoCaptchaRequired;
+  return { status: "listed", mailboxes: body.mailboxes as StratoMailboxListing[] };
+}
+
+export async function resumeStratoMailboxesCaptcha(
+  sessionId: string,
+  captchaCode: string,
+): Promise<StratoMailboxListing[]> {
+  const body = await _stratoAutomationFetch<{ mailboxes: StratoMailboxListing[] }>(
+    "/api/strato-automation/mailboxes/captcha",
+    { session_id: sessionId, captcha_code: captchaCode },
+  );
+  return body.mailboxes;
+}
+
+// Destructive and irreversible in reality (deletes a real email account) -
+// the backend requires an explicit confirm:true in the body (rejected with
+// 400 otherwise, enforced server-side, not just by this helper's
+// signature) and the delete flow itself is unverified against any live
+// account - see delete_mailbox_via_automation()'s docstring in
+// strato_automation_service.py. The frontend's own type-to-confirm UI
+// (ImapMailPage.tsx) is an additional safety net on top of that, not a
+// replacement for it.
+export type StratoMailboxDeleteResult = { status: "deleted"; email_address: string };
+export type StratoMailboxDeleteOutcome = StratoMailboxDeleteResult | StratoCaptchaRequired;
+
+export async function deleteStratoMailboxAutomated(emailAddress: string): Promise<StratoMailboxDeleteOutcome> {
+  const body = await _stratoAutomationFetch<Record<string, unknown>>("/api/strato-automation/mailboxes/delete", {
+    email_address: emailAddress,
+    confirm: true,
+  });
+  if (body.status === "captcha_required") return body as StratoCaptchaRequired;
+  return body as StratoMailboxDeleteResult;
+}
+
+export async function resumeStratoMailboxDeleteCaptcha(
+  sessionId: string,
+  captchaCode: string,
+): Promise<StratoMailboxDeleteResult> {
+  const body = await _stratoAutomationFetch<StratoMailboxDeleteResult>(
+    "/api/strato-automation/mailboxes/delete/captcha",
+    { session_id: sessionId, captcha_code: captchaCode },
+  );
+  return body;
 }
 
 // WordPress management reuses the Strato customer login already stored for

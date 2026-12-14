@@ -19,7 +19,7 @@ import email.policy
 import imaplib
 import logging
 import re
-from datetime import timezone
+from datetime import datetime, timezone
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from typing import Any
 
@@ -227,48 +227,133 @@ def list_folders(*, creds: ImapCredentials) -> list[dict[str, Any]]:
         _disconnect(conn)
 
 
-def _search_criteria(search: str) -> tuple[str, ...]:
+_MAX_LIMIT = 200  # bumped from the original 100: cross-folder search and the
+# new date/unread filters make it easy to legitimately want more than 100
+# results merged across folders; still bounded, not unlimited, same as before.
+
+
+def _imap_date(value: str | None) -> str | None:
+    """Converts a 'YYYY-MM-DD' date (as sent by the frontend date picker)
+    into IMAP's own date format ('01-Jan-2024', per RFC 3501) for use with
+    SINCE/BEFORE. Returns None for anything blank or unparseable, so a bad
+    value is silently dropped from the search rather than breaking it."""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").strftime("%d-%b-%Y")
+    except ValueError:
+        return None
+
+
+def _search_criteria(
+    search: str,
+    *,
+    search_body: bool = False,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    unread_only: bool = False,
+) -> tuple[str, ...]:
+    """Multiple top-level IMAP SEARCH keys are implicitly AND-ed together
+    (RFC 3501), so each filter below just appends its own key(s) - no need
+    to build a nested boolean expression. search_body swaps the previous
+    SUBJECT/FROM-only match for IMAP TEXT, which matches header *and* body
+    content (the "free-text body search" gap this replaces)."""
+    criteria: list[str] = []
     query = (search or "").strip().replace('"', "").replace("\\", "")
-    if not query:
+    if query:
+        if search_body:
+            criteria += ["TEXT", f'"{query}"']
+        else:
+            criteria += ["OR", "SUBJECT", f'"{query}"', "FROM", f'"{query}"']
+    if unread_only:
+        criteria.append("UNSEEN")
+    since = _imap_date(date_from)
+    if since:
+        criteria += ["SINCE", since]
+    before = _imap_date(date_to)
+    if before:
+        criteria += ["BEFORE", before]
+    if not criteria:
         return ("ALL",)
-    return ("OR", "SUBJECT", f'"{query}"', "FROM", f'"{query}"')
+    return tuple(criteria)
+
+
+def _selectable_folder_names(conn: imaplib.IMAP4, *, fallback: str) -> list[str]:
+    status, data = conn.list()
+    if status != "OK":
+        return [fallback]
+    names: list[str] = []
+    for raw in data or []:
+        if not raw:
+            continue
+        parsed = _parse_list_response(raw if isinstance(raw, bytes) else bytes(raw))
+        if parsed and parsed["selectable"]:
+            names.append(parsed["name"])
+    return names or [fallback]
 
 
 def list_messages(
-    *, creds: ImapCredentials, limit: int = 30, search: str = "", folder: str | None = None
+    *,
+    creds: ImapCredentials,
+    limit: int = 30,
+    search: str = "",
+    folder: str | None = None,
+    search_body: bool = False,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    unread_only: bool = False,
+    all_folders: bool = False,
 ) -> list[dict[str, Any]]:
     conn = _connect(creds)
     try:
-        _select_folder(conn, folder or creds.folder)
-        status, data = conn.uid("search", None, *_search_criteria(search))
-        if status != "OK":
-            raise HTTPException(status_code=502, detail="imap_search_failed")
-        uids = data[0].split() if data and data[0] else []
-        uids = uids[-max(1, min(limit, 100)) :]
-        uids.reverse()  # most recent first
+        criteria = _search_criteria(
+            search, search_body=search_body, date_from=date_from, date_to=date_to, unread_only=unread_only
+        )
+        capped_limit = max(1, min(limit, _MAX_LIMIT))
+        # all_folders="search every selectable folder, merge, re-sort by date" -
+        # a deliberate trade-off of more IMAP round-trips for a feature that's
+        # only ever triggered by an explicit user action (an IT-Master or
+        # mailbox user searching), never on every page load.
+        folder_names = (
+            _selectable_folder_names(conn, fallback=folder or creds.folder) if all_folders else [folder or creds.folder]
+        )
 
         messages: list[dict[str, Any]] = []
-        for uid in uids:
-            status, msg_data = conn.uid(
-                "fetch", uid, f"(FLAGS BODYSTRUCTURE BODY.PEEK[]<0.{PREVIEW_FETCH_BYTES}>)"
-            )
-            if status != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
-                continue
-            meta_raw, raw_prefix = msg_data[0]
-            flags = imaplib.ParseFlags(meta_raw) if meta_raw else ()
-            msg = email.message_from_bytes(raw_prefix, policy=email.policy.default)
-            uid_str = uid.decode() if isinstance(uid, bytes) else str(uid)
-            messages.append(
-                {
-                    "id": uid_str,
-                    "subject": _header_value(msg.get("subject")) or "(ohne Betreff)",
-                    "from": _parse_person(_header_value(msg.get("from"))),
-                    "received_at": _parse_date(_header_value(msg.get("date"))),
-                    "preview": _extract_preview(msg),
-                    "is_read": b"\\Seen" in flags,
-                    "has_attachments": _has_attachments(meta_raw),
-                }
-            )
+        for folder_name in folder_names:
+            _select_folder(conn, folder_name)
+            status, data = conn.uid("search", None, *criteria)
+            if status != "OK":
+                raise HTTPException(status_code=502, detail="imap_search_failed")
+            uids = data[0].split() if data and data[0] else []
+            uids = uids[-capped_limit:]
+            uids.reverse()  # most recent first
+
+            for uid in uids:
+                status, msg_data = conn.uid(
+                    "fetch", uid, f"(FLAGS BODYSTRUCTURE BODY.PEEK[]<0.{PREVIEW_FETCH_BYTES}>)"
+                )
+                if status != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                    continue
+                meta_raw, raw_prefix = msg_data[0]
+                flags = imaplib.ParseFlags(meta_raw) if meta_raw else ()
+                msg = email.message_from_bytes(raw_prefix, policy=email.policy.default)
+                uid_str = uid.decode() if isinstance(uid, bytes) else str(uid)
+                messages.append(
+                    {
+                        "id": uid_str,
+                        "folder": folder_name,
+                        "subject": _header_value(msg.get("subject")) or "(ohne Betreff)",
+                        "from": _parse_person(_header_value(msg.get("from"))),
+                        "received_at": _parse_date(_header_value(msg.get("date"))),
+                        "preview": _extract_preview(msg),
+                        "is_read": b"\\Seen" in flags,
+                        "has_attachments": _has_attachments(meta_raw),
+                    }
+                )
+
+        if all_folders:
+            messages.sort(key=lambda item: item.get("received_at") or "", reverse=True)
+            messages = messages[:capped_limit]
         return messages
     finally:
         _disconnect(conn)
@@ -342,6 +427,12 @@ def get_message(*, creds: ImapCredentials, message_id: str, folder: str | None =
             "attachments": attachments,
             "body": body,
             "body_type": body_type,
+            # Raw Message-ID/References headers (RFC 5322) of *this* message -
+            # not used anywhere in the read-only viewer, only by the reply
+            # endpoint (routes/imap_mail.py) to build the correct
+            # In-Reply-To/References headers on the outgoing reply.
+            "message_id": _header_value(msg.get("message-id")) or None,
+            "references": _header_value(msg.get("references")) or None,
         }
     finally:
         _disconnect(conn)

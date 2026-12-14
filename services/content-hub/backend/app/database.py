@@ -392,6 +392,14 @@ class ImapMailAccount(Base):
     username: Mapped[str] = mapped_column(String(300), default="")
     password_enc: Mapped[str] = mapped_column(Text, default="")
     folder: Mapped[str] = mapped_column(String(200), default="INBOX")
+    # Explicit SMTP override for sending (see smtp_mail_service.py) - all three
+    # stay NULL unless an IT-Master sets them, since most providers (Strato
+    # included) can be guessed from the IMAP host/port (imap.* -> smtp.*,
+    # SSL/port mirrors the IMAP SSL choice). Only needed when that guess is
+    # wrong, e.g. a provider with an unrelated SMTP hostname.
+    smtp_host: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    smtp_port: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    smtp_use_ssl: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     created_by_id: Mapped[str] = mapped_column(String(100), default="")
     created_by_name: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(
