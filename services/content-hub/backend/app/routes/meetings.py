@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from ..database import Meeting, get_db
 from ..dependencies import get_current_user
 from ..meeting_service import (
+    DEFAULT_LIST_LIMIT,
+    MAX_LIST_LIMIT,
     build_ics,
     cancel_meeting,
     create_meeting,
+    find_overlapping_meetings,
     get_meeting,
+    list_meeting_history,
     list_recent_meetings,
     list_upcoming_meetings,
     meeting_url,
@@ -33,9 +38,16 @@ from ..outlook_service import (
     update_outlook_calendar_event,
 )
 from ..roles import ADMIN_ROLES
-from ..schemas import MeetingCreateRequest, MeetingScheduleRequest, MeetingUpdateRequest
+from ..schemas import (
+    MeetingConflictCheckRequest,
+    MeetingCreateRequest,
+    MeetingScheduleRequest,
+    MeetingUpdateRequest,
+)
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
+
+StatusFilter = Literal["scheduled", "cancelled", "all"]
 
 
 def _require_meeting_permission(meeting: Meeting, user: dict) -> None:
@@ -52,16 +64,99 @@ def _require_meeting_permission(meeting: Meeting, user: dict) -> None:
 def meetings_list(
     db: Session = Depends(get_db),
     _user: dict = Depends(get_current_user),
+    search: Optional[str] = Query(default=None, max_length=300),
+    attendee: Optional[str] = Query(default=None, max_length=320),
+    date_from: Optional[datetime] = Query(default=None),
+    date_to: Optional[datetime] = Query(default=None),
+    status: StatusFilter = Query(default="scheduled"),
+    limit: int = Query(default=DEFAULT_LIST_LIMIT, ge=1, le=MAX_LIST_LIMIT),
+    offset: int = Query(default=0, ge=0),
 ) -> dict:
-    return {"meetings": list_recent_meetings(db)}
+    rows = list_recent_meetings(
+        db,
+        limit=limit + 1,
+        offset=offset,
+        search=search,
+        attendee=attendee,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+    )
+    return {"meetings": rows[:limit], "has_more": len(rows) > limit}
 
 
 @router.get("/upcoming")
 def meetings_upcoming(
     db: Session = Depends(get_db),
     _user: dict = Depends(get_current_user),
+    search: Optional[str] = Query(default=None, max_length=300),
+    attendee: Optional[str] = Query(default=None, max_length=320),
+    date_from: Optional[datetime] = Query(default=None),
+    date_to: Optional[datetime] = Query(default=None),
+    status: StatusFilter = Query(default="scheduled"),
+    limit: int = Query(default=DEFAULT_LIST_LIMIT, ge=1, le=MAX_LIST_LIMIT),
+    offset: int = Query(default=0, ge=0),
 ) -> dict:
-    return {"meetings": list_upcoming_meetings(db)}
+    rows = list_upcoming_meetings(
+        db,
+        limit=limit + 1,
+        offset=offset,
+        search=search,
+        attendee=attendee,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+    )
+    return {"meetings": rows[:limit], "has_more": len(rows) > limit}
+
+
+@router.get("/history")
+def meetings_history(
+    db: Session = Depends(get_db),
+    _user: dict = Depends(get_current_user),
+    search: Optional[str] = Query(default=None, max_length=300),
+    attendee: Optional[str] = Query(default=None, max_length=320),
+    date_from: Optional[datetime] = Query(default=None),
+    date_to: Optional[datetime] = Query(default=None),
+    status: StatusFilter = Query(default="all"),
+    limit: int = Query(default=DEFAULT_LIST_LIMIT, ge=1, le=MAX_LIST_LIMIT),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    """Past and/or cancelled meetings - same auth/shape as the two list
+    endpoints above (any logged-in user; no extra role gate), just a
+    different underlying query."""
+    rows = list_meeting_history(
+        db,
+        limit=limit + 1,
+        offset=offset,
+        search=search,
+        attendee=attendee,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+    )
+    return {"meetings": rows[:limit], "has_more": len(rows) > limit}
+
+
+@router.post("/check-conflicts")
+def meetings_check_conflicts(
+    payload: MeetingConflictCheckRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Informational only - never blocks scheduling/updating a meeting. The
+    frontend calls this as the user fills in the schedule form (and again
+    right before submitting an edit) to show a non-blocking double-booking
+    warning inside MeetingScheduleModal."""
+    user_id = str(user.get("db_id") or user.get("id") or "")
+    conflicts = find_overlapping_meetings(
+        db,
+        user_id=user_id,
+        scheduled_at=payload.scheduled_at,
+        duration_minutes=payload.duration_minutes,
+        exclude_meeting_id=payload.exclude_meeting_id,
+    )
+    return {"conflicts": conflicts}
 
 
 @router.post("")

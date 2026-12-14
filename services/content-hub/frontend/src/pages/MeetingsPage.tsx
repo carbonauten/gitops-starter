@@ -4,17 +4,20 @@ import { useTranslation } from "react-i18next";
 import {
   cancelMeeting,
   createMeeting,
+  fetchMeetingHistory,
   fetchMeetings,
   fetchUpcomingMeetings,
   scheduleMeeting,
   updateMeeting,
   type Meeting,
+  type MeetingListFilters,
 } from "../api/client";
 import { MeetingScheduleModal, type MeetingScheduleFormValues } from "../components/MeetingScheduleModal";
 import { useAuth } from "../hooks/useAuth";
 import { meetingTimeLines } from "../utils/meetingTime";
 
 const JITSI_SCRIPT_SRC = "https://meet.jit.si/external_api.js";
+const PAGE_SIZE = 20;
 
 declare global {
   interface Window {
@@ -41,11 +44,12 @@ function loadJitsiScript(): Promise<void> {
   return jitsiScriptPromise;
 }
 
+type MeetingTab = "recent" | "upcoming" | "history";
+type StatusFilter = "all" | "scheduled" | "cancelled";
+
 export function MeetingsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [upcoming, setUpcoming] = useState<Meeting[]>([]);
   const [activeRoom, setActiveRoom] = useState<Meeting | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,26 +60,110 @@ export function MeetingsPage() {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
 
-  const loadMeetings = useCallback(async () => {
-    try {
-      setMeetings(await fetchMeetings());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.error"));
-    }
-  }, [t]);
+  const [activeTab, setActiveTab] = useState<MeetingTab>("recent");
 
-  const loadUpcoming = useCallback(async () => {
-    try {
-      setUpcoming(await fetchUpcomingMeetings());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.error"));
-    }
-  }, [t]);
+  // Shared filter bar state, wired into all three lists below. historyStatus
+  // only applies to the history list (recent/upcoming only ever show
+  // non-cancelled meetings, by design).
+  const [searchTitle, setSearchTitle] = useState("");
+  const [searchAttendee, setSearchAttendee] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [historyStatus, setHistoryStatus] = useState<StatusFilter>("all");
+
+  const [recent, setRecent] = useState<Meeting[]>([]);
+  const [recentHasMore, setRecentHasMore] = useState(false);
+  const [recentLoading, setRecentLoading] = useState(false);
+
+  const [upcoming, setUpcoming] = useState<Meeting[]>([]);
+  const [upcomingHasMore, setUpcomingHasMore] = useState(false);
+  const [upcomingLoading, setUpcomingLoading] = useState(false);
+
+  const [history, setHistory] = useState<Meeting[]>([]);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const sharedFilters = useCallback(
+    (): MeetingListFilters => ({
+      search: searchTitle.trim() || undefined,
+      attendee: searchAttendee.trim() || undefined,
+      date_from: dateFrom || undefined,
+      date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
+    }),
+    [searchTitle, searchAttendee, dateFrom, dateTo],
+  );
+
+  const loadRecent = useCallback(
+    async (offset: number, append: boolean) => {
+      setRecentLoading(true);
+      setError("");
+      try {
+        const result = await fetchMeetings({ ...sharedFilters(), limit: PAGE_SIZE, offset });
+        setRecent((prev) => (append ? [...prev, ...result.meetings] : result.meetings));
+        setRecentHasMore(result.has_more);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("common.error"));
+      } finally {
+        setRecentLoading(false);
+      }
+    },
+    [sharedFilters, t],
+  );
+
+  const loadUpcoming = useCallback(
+    async (offset: number, append: boolean) => {
+      setUpcomingLoading(true);
+      setError("");
+      try {
+        const result = await fetchUpcomingMeetings({ ...sharedFilters(), limit: PAGE_SIZE, offset });
+        setUpcoming((prev) => (append ? [...prev, ...result.meetings] : result.meetings));
+        setUpcomingHasMore(result.has_more);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("common.error"));
+      } finally {
+        setUpcomingLoading(false);
+      }
+    },
+    [sharedFilters, t],
+  );
+
+  const loadHistory = useCallback(
+    async (offset: number, append: boolean) => {
+      setHistoryLoading(true);
+      setError("");
+      try {
+        const result = await fetchMeetingHistory({
+          ...sharedFilters(),
+          status: historyStatus,
+          limit: PAGE_SIZE,
+          offset,
+        });
+        setHistory((prev) => (append ? [...prev, ...result.meetings] : result.meetings));
+        setHistoryHasMore(result.has_more);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("common.error"));
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [sharedFilters, historyStatus, t],
+  );
 
   useEffect(() => {
-    void loadMeetings();
-    void loadUpcoming();
-  }, [loadMeetings, loadUpcoming]);
+    void loadRecent(0, false);
+  }, [loadRecent]);
+
+  useEffect(() => {
+    void loadUpcoming(0, false);
+  }, [loadUpcoming]);
+
+  useEffect(() => {
+    void loadHistory(0, false);
+  }, [loadHistory]);
+
+  async function reloadAllLists() {
+    await Promise.all([loadRecent(0, false), loadUpcoming(0, false), loadHistory(0, false)]);
+  }
 
   const joinRoom = useCallback(
     async (meeting: Meeting) => {
@@ -115,7 +203,7 @@ export function MeetingsPage() {
     try {
       const meeting = await createMeeting();
       await joinRoom(meeting);
-      await loadMeetings();
+      await loadRecent(0, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
     } finally {
@@ -150,7 +238,7 @@ export function MeetingsPage() {
     }
     setError("");
     setShowScheduleModal(false);
-    await loadUpcoming();
+    await reloadAllLists();
   }
 
   async function handleUpdateSchedule(values: MeetingScheduleFormValues) {
@@ -159,7 +247,7 @@ export function MeetingsPage() {
     setNotice(t("meetings.scheduled"));
     setError("");
     setEditingMeeting(null);
-    await loadUpcoming();
+    await reloadAllLists();
   }
 
   async function handleCancel(meeting: Meeting) {
@@ -169,10 +257,75 @@ export function MeetingsPage() {
     try {
       await cancelMeeting(meeting.id);
       setNotice(t("meetings.cancelSuccess"));
-      await loadUpcoming();
+      await reloadAllLists();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("meetings.cancelFailed"));
     }
+  }
+
+  function renderUpcomingItem(meeting: Meeting) {
+    const isPast = meeting.scheduled_at ? new Date(meeting.scheduled_at).getTime() <= Date.now() : false;
+    const timeLines = meeting.scheduled_at ? meetingTimeLines(meeting.scheduled_at, meeting.timezone || "UTC", t) : null;
+    return (
+      <li key={meeting.id} className="meeting-list-item">
+        <div>
+          <strong>{meeting.title || meeting.room_name}</strong>
+          {timeLines ? (
+            <div className="meeting-time-lines muted">
+              <span>{timeLines.configuredLine}</span>
+              <span>{timeLines.yourLine}</span>
+            </div>
+          ) : null}
+          <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
+        </div>
+        <div className="row-actions">
+          <a className="ghost-button link-button" href={meeting.ics_url} download>
+            {t("meetings.downloadIcs")}
+          </a>
+          <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
+            {t("meetings.copyLink")}
+          </button>
+          {!isPast ? (
+            <button type="button" className="ghost-button" onClick={() => setEditingMeeting(meeting)}>
+              {t("meetings.editButton")}
+            </button>
+          ) : null}
+          {!isPast ? (
+            <button type="button" className="ghost-button" onClick={() => void handleCancel(meeting)}>
+              {t("meetings.cancelButton")}
+            </button>
+          ) : null}
+        </div>
+      </li>
+    );
+  }
+
+  function renderHistoryItem(meeting: Meeting) {
+    const timeLines = meeting.scheduled_at ? meetingTimeLines(meeting.scheduled_at, meeting.timezone || "UTC", t) : null;
+    return (
+      <li key={meeting.id} className="meeting-list-item">
+        <div>
+          <strong>{meeting.title || meeting.room_name}</strong>
+          {timeLines ? (
+            <div className="meeting-time-lines muted">
+              <span>{timeLines.configuredLine}</span>
+            </div>
+          ) : null}
+          <p className="muted">
+            {t("meetings.startedBy", { name: meeting.created_by_name })}
+            {meeting.status === "cancelled" ? ` – ${t("meetings.cancelled")}` : ""}
+          </p>
+        </div>
+        <div className="row-actions">
+          <a className="ghost-button link-button" href={meeting.ics_url} download>
+            {t("meetings.downloadIcs")}
+          </a>
+          <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
+            {t("meetings.copyLink")}
+          </button>
+        </div>
+      </li>
+    );
   }
 
   return (
@@ -213,86 +366,162 @@ export function MeetingsPage() {
         <p className="muted">{t("meetings.scheduleHint")}</p>
       </div>
 
-      {upcoming.length > 0 ? (
-        <div className="integration-connect-block">
-          <div className="integration-connect-header">
-            <strong>{t("meetings.upcomingTitle")}</strong>
-            <button type="button" className="ghost-button" onClick={() => void loadUpcoming()}>
-              {t("signal.refresh")}
-            </button>
-          </div>
-          <ul className="meeting-list">
-            {upcoming.map((meeting) => {
-              const isPast = meeting.scheduled_at ? new Date(meeting.scheduled_at).getTime() <= Date.now() : false;
-              const timeLines = meeting.scheduled_at
-                ? meetingTimeLines(meeting.scheduled_at, meeting.timezone || "UTC", t)
-                : null;
-              return (
-                <li key={meeting.id} className="meeting-list-item">
-                  <div>
-                    <strong>{meeting.title || meeting.room_name}</strong>
-                    {timeLines ? (
-                      <div className="meeting-time-lines muted">
-                        <span>{timeLines.configuredLine}</span>
-                        <span>{timeLines.yourLine}</span>
-                      </div>
-                    ) : null}
-                    <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
-                  </div>
-                  <div className="row-actions">
-                    <a className="ghost-button link-button" href={meeting.ics_url} download>
-                      {t("meetings.downloadIcs")}
-                    </a>
-                    <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
-                      {t("meetings.copyLink")}
-                    </button>
-                    {!isPast ? (
-                      <button type="button" className="ghost-button" onClick={() => setEditingMeeting(meeting)}>
-                        {t("meetings.editButton")}
-                      </button>
-                    ) : null}
-                    {!isPast ? (
-                      <button type="button" className="ghost-button" onClick={() => void handleCancel(meeting)}>
-                        {t("meetings.cancelButton")}
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ) : null}
-
       <div className="integration-connect-block">
-        <div className="integration-connect-header">
-          <strong>{t("meetings.recentTitle")}</strong>
-          <button type="button" className="ghost-button" onClick={() => void loadMeetings()}>
-            {t("signal.refresh")}
+        <div className="row-actions meeting-filter-bar">
+          <label>
+            {t("meetings.filterSearchLabel")}
+            <input
+              value={searchTitle}
+              onChange={(event) => setSearchTitle(event.target.value)}
+              placeholder={t("meetings.filterSearchPlaceholder")}
+            />
+          </label>
+          <label>
+            {t("meetings.filterAttendeeLabel")}
+            <input
+              value={searchAttendee}
+              onChange={(event) => setSearchAttendee(event.target.value)}
+              placeholder={t("meetings.filterAttendeePlaceholder")}
+            />
+          </label>
+          <label>
+            {t("meetings.filterDateFromLabel")}
+            <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
+          </label>
+          <label>
+            {t("meetings.filterDateToLabel")}
+            <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+          </label>
+          {activeTab === "history" ? (
+            <label>
+              {t("meetings.filterStatusLabel")}
+              <select value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value as StatusFilter)}>
+                <option value="all">{t("meetings.filterStatusAll")}</option>
+                <option value="scheduled">{t("meetings.filterStatusScheduled")}</option>
+                <option value="cancelled">{t("meetings.filterStatusCancelled")}</option>
+              </select>
+            </label>
+          ) : null}
+        </div>
+
+        <div className="admin-tabs">
+          <button
+            type="button"
+            className={activeTab === "recent" ? "admin-tab active" : "admin-tab"}
+            onClick={() => setActiveTab("recent")}
+          >
+            {t("meetings.tabRecent")}
+          </button>
+          <button
+            type="button"
+            className={activeTab === "upcoming" ? "admin-tab active" : "admin-tab"}
+            onClick={() => setActiveTab("upcoming")}
+          >
+            {t("meetings.tabUpcoming")}
+          </button>
+          <button
+            type="button"
+            className={activeTab === "history" ? "admin-tab active" : "admin-tab"}
+            onClick={() => setActiveTab("history")}
+          >
+            {t("meetings.tabHistory")}
           </button>
         </div>
-        {meetings.length === 0 ? (
-          <p className="muted">{t("meetings.noMeetings")}</p>
-        ) : (
-          <ul className="meeting-list">
-            {meetings.map((meeting) => (
-              <li key={meeting.id} className="meeting-list-item">
-                <div>
-                  <strong>{meeting.title || meeting.room_name}</strong>
-                  <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
-                </div>
-                <div className="row-actions">
-                  <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
-                    {t("meetings.copyLink")}
-                  </button>
-                  <button type="button" className="primary-button" onClick={() => void joinRoom(meeting)}>
-                    {t("meetings.join")}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+
+        {activeTab === "recent" ? (
+          <>
+            <div className="integration-connect-header">
+              <strong>{t("meetings.recentTitle")}</strong>
+              <button type="button" className="ghost-button" onClick={() => void loadRecent(0, false)}>
+                {t("signal.refresh")}
+              </button>
+            </div>
+            {recent.length === 0 ? (
+              <p className="muted">{t("meetings.noMeetings")}</p>
+            ) : (
+              <ul className="meeting-list">
+                {recent.map((meeting) => (
+                  <li key={meeting.id} className="meeting-list-item">
+                    <div>
+                      <strong>{meeting.title || meeting.room_name}</strong>
+                      <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
+                    </div>
+                    <div className="row-actions">
+                      <button type="button" className="ghost-button" onClick={() => void handleCopyLink(meeting.url)}>
+                        {t("meetings.copyLink")}
+                      </button>
+                      <button type="button" className="primary-button" onClick={() => void joinRoom(meeting)}>
+                        {t("meetings.join")}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {recentHasMore ? (
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={recentLoading}
+                onClick={() => void loadRecent(recent.length, true)}
+              >
+                {recentLoading ? t("common.loading") : t("meetings.loadMore")}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+
+        {activeTab === "upcoming" ? (
+          <>
+            <div className="integration-connect-header">
+              <strong>{t("meetings.upcomingTitle")}</strong>
+              <button type="button" className="ghost-button" onClick={() => void loadUpcoming(0, false)}>
+                {t("signal.refresh")}
+              </button>
+            </div>
+            {upcoming.length === 0 ? (
+              <p className="muted">{t("meetings.noMeetings")}</p>
+            ) : (
+              <ul className="meeting-list">{upcoming.map((meeting) => renderUpcomingItem(meeting))}</ul>
+            )}
+            {upcomingHasMore ? (
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={upcomingLoading}
+                onClick={() => void loadUpcoming(upcoming.length, true)}
+              >
+                {upcomingLoading ? t("common.loading") : t("meetings.loadMore")}
+              </button>
+            ) : null}
+          </>
+        ) : null}
+
+        {activeTab === "history" ? (
+          <>
+            <div className="integration-connect-header">
+              <strong>{t("meetings.historyTitle")}</strong>
+              <button type="button" className="ghost-button" onClick={() => void loadHistory(0, false)}>
+                {t("signal.refresh")}
+              </button>
+            </div>
+            {history.length === 0 ? (
+              <p className="muted">{t("meetings.noHistory")}</p>
+            ) : (
+              <ul className="meeting-list">{history.map((meeting) => renderHistoryItem(meeting))}</ul>
+            )}
+            {historyHasMore ? (
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={historyLoading}
+                onClick={() => void loadHistory(history.length, true)}
+              >
+                {historyLoading ? t("common.loading") : t("meetings.loadMore")}
+              </button>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
       {showScheduleModal ? (
@@ -306,6 +535,7 @@ export function MeetingsPage() {
       {editingMeeting ? (
         <MeetingScheduleModal
           mode="edit"
+          meetingId={editingMeeting.id}
           initialValues={{
             title: editingMeeting.title,
             description: editingMeeting.description || "",
