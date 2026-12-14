@@ -90,6 +90,8 @@
   "errors.imap_login_failed": "Mailbox login failed. Please check username/password.",
   "errors.imap_folder_not_found": "The specified folder was not found in this mailbox.",
   "errors.imap_search_failed": "Could not load messages. Please try again.",
+  "errors.imap_smtp_not_configured": "No outgoing (SMTP) server could be determined. Please set an SMTP host on this mailbox.",
+  "errors.imap_smtp_send_failed": "Could not send the email. Please check the SMTP credentials/server.",
   "errors.strato_automation_not_configured": "Strato customer login is not set up yet.",
   "errors.strato_automation_login_failed": "Strato login failed. Please check the customer number/password.",
   "errors.strato_automation_2fa_or_captcha": "Strato is asking for a confirmation (2FA/Captcha) the automation can't fill in. Please create it manually.",

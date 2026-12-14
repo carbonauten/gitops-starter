@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -13,10 +15,12 @@ from ..imap_config_service import (
     delete_imap_account,
     get_imap_account_row,
     get_imap_credentials,
+    get_smtp_credentials,
     list_imap_accounts,
     update_imap_account,
 )
 from ..imap_mail_service import get_attachment, get_message, list_folders, list_messages, test_connection
+from ..smtp_mail_service import send_mail
 from ..user_integration_store import decrypt_secret
 
 router = APIRouter(prefix="/api/imap-mail", tags=["imap-mail"])
@@ -30,6 +34,11 @@ class ImapAccountCreate(BaseModel):
     username: str = Field(..., min_length=1, max_length=300)
     password: str = Field(..., min_length=1, max_length=300)
     folder: str = Field(default="INBOX", max_length=200)
+    # All three optional - see imap_config_service.get_smtp_credentials for
+    # the derived-default fallback used when these are left unset.
+    smtp_host: str | None = Field(default=None, max_length=300)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_use_ssl: bool | None = Field(default=None)
 
 
 class ImapAccountUpdate(BaseModel):
@@ -42,6 +51,9 @@ class ImapAccountUpdate(BaseModel):
     # being the only place a password is required.
     password: str = Field(default="", max_length=300)
     folder: str = Field(default="INBOX", max_length=200)
+    smtp_host: str | None = Field(default=None, max_length=300)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_use_ssl: bool | None = Field(default=None)
 
 
 class ImapSummarizeRequest(BaseModel):
@@ -57,6 +69,29 @@ class ImapDraftReplyRequest(BaseModel):
 
 class ImapTranslateRequest(BaseModel):
     target_language: str = Field(..., max_length=10)
+    folder: str = Field(default="", max_length=200)
+
+
+class ImapSendRequest(BaseModel):
+    to: list[str] = Field(..., min_length=1, max_length=50)
+    cc: list[str] = Field(default_factory=list, max_length=50)
+    subject: str = Field(default="", max_length=500)
+    body_text: str = Field(default="", max_length=100_000)
+    body_html: str = Field(default="", max_length=200_000)
+
+
+class ImapReplyRequest(BaseModel):
+    body_text: str = Field(default="", max_length=100_000)
+    body_html: str = Field(default="", max_length=200_000)
+    cc: list[str] = Field(default_factory=list, max_length=50)
+    # Overrides the reply recipient (defaults to the original message's
+    # From address) - lets the UI's "reply all" / "reply to a different
+    # address" case work without a second endpoint.
+    to: list[str] | None = Field(default=None, max_length=50)
+    # Overrides the auto "Re: <original subject>" (still de-duplicated by
+    # the caller, not this route, when they edit it down to blank/unset) -
+    # the compose UI pre-fills this but lets the user change it.
+    subject: str | None = Field(default=None, max_length=500)
     folder: str = Field(default="", max_length=200)
 
 
@@ -94,6 +129,9 @@ def post_account(
         password=payload.password,
         folder=payload.folder,
         actor=user,
+        smtp_host=payload.smtp_host,
+        smtp_port=payload.smtp_port,
+        smtp_use_ssl=payload.smtp_use_ssl,
     )
     log_audit(db, entity_type="imap_mail_account", entity_id=account["id"], action="created", actor=user)
     return {"account": account}
@@ -128,6 +166,9 @@ def put_account(
         username=payload.username,
         password=payload.password,
         folder=payload.folder,
+        smtp_host=payload.smtp_host,
+        smtp_port=payload.smtp_port,
+        smtp_use_ssl=payload.smtp_use_ssl,
     )
     log_audit(db, entity_type="imap_mail_account", entity_id=account_id, action="updated", actor=user)
     return {"account": account}
@@ -159,11 +200,32 @@ def get_messages_route(
     top: int = 30,
     q: str = "",
     folder: str = "",
+    search_body: bool = False,
+    date_from: str = "",
+    date_to: str = "",
+    unread_only: bool = False,
     db: Session = Depends(get_db),
     _user: dict = Depends(require_it_master),
 ) -> dict:
     creds = get_imap_credentials(db, account_id)
-    return {"messages": list_messages(creds=creds, limit=top, search=q, folder=folder or None)}
+    # "all" is a sentinel on the existing single `folder` string param
+    # (rather than a second boolean param) - it already flows end-to-end as
+    # a query string and through ImapFolder's own `name` values, so this
+    # reuses that path instead of adding a parallel one.
+    all_folders = folder.strip().lower() == "all"
+    return {
+        "messages": list_messages(
+            creds=creds,
+            limit=top,
+            search=q,
+            folder=None if all_folders else (folder or None),
+            search_body=search_body,
+            date_from=date_from or None,
+            date_to=date_to or None,
+            unread_only=unread_only,
+            all_folders=all_folders,
+        )
+    }
 
 
 @router.get("/accounts/{account_id}/messages/{message_id}")
@@ -271,3 +333,78 @@ def translate_message_route(
     if not translated:
         raise HTTPException(status_code=502, detail="ai_translation_failed")
     return {"translation": {"body": translated, "body_type": message.get("body_type") or "text"}}
+
+
+@router.post("/accounts/{account_id}/send", status_code=202)
+def send_message_route(
+    account_id: str,
+    payload: ImapSendRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_it_master),
+) -> dict:
+    """Compose-new send, unrelated to any existing message. See
+    reply_message_route below for replying to one with correct threading
+    headers - that's a separate endpoint rather than an optional
+    source-message-id here, since the two have meaningfully different
+    request shapes (subject/to are required here, derived there)."""
+    send_mail(
+        creds=get_smtp_credentials(db, account_id),
+        to=payload.to,
+        subject=payload.subject,
+        body_text=payload.body_text or None,
+        body_html=payload.body_html or None,
+        cc=payload.cc,
+    )
+    log_audit(db, entity_type="imap_mail_account", entity_id=account_id, action="mail_sent", actor=user)
+    return {"sent": True}
+
+
+@router.post("/accounts/{account_id}/messages/{message_id}/reply", status_code=202)
+def reply_message_route(
+    account_id: str,
+    message_id: str,
+    payload: ImapReplyRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_it_master),
+) -> dict:
+    creds = get_imap_credentials(db, account_id)
+    original = get_message(creds=creds, message_id=message_id, folder=payload.folder or None)
+
+    if payload.subject and payload.subject.strip():
+        subject = payload.subject.strip()
+    else:
+        original_subject = str(original.get("subject") or "")
+        subject = (
+            original_subject
+            if re.match(r"^\s*re\s*:", original_subject, re.IGNORECASE)
+            else f"Re: {original_subject}"
+        )
+
+    to = payload.to if payload.to else [str((original.get("from") or {}).get("email") or "")]
+    to = [addr for addr in to if addr]
+    if not to:
+        raise HTTPException(status_code=400, detail="validation")
+
+    # RFC 5322 threading: In-Reply-To is the immediate parent's Message-ID;
+    # References is the parent's own References chain with that Message-ID
+    # appended (or just the Message-ID, for a first reply with no existing
+    # chain) - this is what makes mail clients group the reply with the
+    # original thread instead of showing it as unrelated.
+    original_message_id = original.get("message_id")
+    references = None
+    if original_message_id:
+        existing_references = str(original.get("references") or "").strip()
+        references = f"{existing_references} {original_message_id}".strip() if existing_references else original_message_id
+
+    send_mail(
+        creds=get_smtp_credentials(db, account_id),
+        to=to,
+        subject=subject,
+        body_text=payload.body_text or None,
+        body_html=payload.body_html or None,
+        cc=payload.cc,
+        in_reply_to=original_message_id,
+        references=references,
+    )
+    log_audit(db, entity_type="imap_mail_account", entity_id=account_id, action="mail_replied", actor=user)
+    return {"sent": True}

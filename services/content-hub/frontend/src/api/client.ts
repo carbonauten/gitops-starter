@@ -2834,6 +2834,9 @@ export type ImapAccount = {
   use_ssl: boolean;
   username: string;
   folder: string;
+  smtp_host: string | null;
+  smtp_port: number | null;
+  smtp_use_ssl: boolean | null;
   created_by_name: string;
   created_at: string | null;
 };
@@ -2851,6 +2854,10 @@ export type ImapMailSummary = {
   preview: string;
   is_read: boolean;
   has_attachments: boolean;
+  // Present on every result; only meaningfully different per-row when the
+  // search spans all folders - needed to fetch/reply to that exact message,
+  // since a UID is only unique within a single folder.
+  folder?: string;
 };
 
 export type ImapAttachment = {
@@ -2866,6 +2873,8 @@ export type ImapMailMessage = ImapMailSummary & {
   body: string;
   body_type: "html" | "text";
   attachments: ImapAttachment[];
+  message_id?: string | null;
+  references?: string | null;
 };
 
 export type ImapFolder = {
@@ -2908,6 +2917,9 @@ export async function createImapAccount(payload: {
   username: string;
   password: string;
   folder?: string;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_use_ssl?: boolean | null;
 }): Promise<ImapAccount> {
   const response = await request<{ account: ImapAccount }>("/api/imap-mail/accounts", {
     method: "POST",
@@ -2926,6 +2938,9 @@ export async function updateImapAccount(
     username: string;
     password?: string;
     folder?: string;
+    smtp_host?: string | null;
+    smtp_port?: number | null;
+    smtp_use_ssl?: boolean | null;
   },
 ): Promise<ImapAccount> {
   const response = await request<{ account: ImapAccount }>(
@@ -2944,11 +2959,31 @@ export async function deleteImapAccount(accountId: string): Promise<void> {
 
 export async function fetchImapMessages(
   accountId: string,
-  options?: { top?: number; q?: string; folder?: string },
+  options?: {
+    top?: number;
+    q?: string;
+    folder?: string;
+    searchBody?: boolean;
+    dateFrom?: string;
+    dateTo?: string;
+    unreadOnly?: boolean;
+    allFolders?: boolean;
+  },
 ): Promise<ImapMailSummary[]> {
   const params = new URLSearchParams({ top: String(options?.top || 30) });
   if (options?.q?.trim()) params.set("q", options.q.trim());
-  if (options?.folder) params.set("folder", options.folder);
+  // "all" is the backend's sentinel for "search every selectable folder"
+  // (see routes/imap_mail.py) - allFolders takes priority over a specific
+  // folder, since the two are mutually exclusive in the UI.
+  if (options?.allFolders) {
+    params.set("folder", "all");
+  } else if (options?.folder) {
+    params.set("folder", options.folder);
+  }
+  if (options?.searchBody) params.set("search_body", "true");
+  if (options?.dateFrom) params.set("date_from", options.dateFrom);
+  if (options?.dateTo) params.set("date_to", options.dateTo);
+  if (options?.unreadOnly) params.set("unread_only", "true");
   const payload = await request<{ messages: ImapMailSummary[] }>(
     `/api/imap-mail/accounts/${encodeURIComponent(accountId)}/messages?${params}`,
   );
@@ -3026,6 +3061,53 @@ export async function translateImapMailMessage(
     45000,
   );
   return payload.translation;
+}
+
+export type ImapComposePayload = {
+  to: string[];
+  cc?: string[];
+  subject: string;
+  bodyText: string;
+};
+
+export async function sendImapMail(accountId: string, payload: ImapComposePayload): Promise<void> {
+  await request(`/api/imap-mail/accounts/${encodeURIComponent(accountId)}/send`, {
+    method: "POST",
+    body: JSON.stringify({
+      to: payload.to,
+      cc: payload.cc || [],
+      subject: payload.subject,
+      body_text: payload.bodyText,
+    }),
+  });
+}
+
+export type ImapReplyPayload = {
+  bodyText: string;
+  to?: string[];
+  cc?: string[];
+  subject?: string;
+  folder?: string;
+};
+
+export async function replyImapMail(
+  accountId: string,
+  messageId: string,
+  payload: ImapReplyPayload,
+): Promise<void> {
+  await request(
+    `/api/imap-mail/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(messageId)}/reply`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        body_text: payload.bodyText,
+        to: payload.to,
+        cc: payload.cc || [],
+        subject: payload.subject,
+        folder: payload.folder || "",
+      }),
+    },
+  );
 }
 
 export type StratoAutomationStatus = {

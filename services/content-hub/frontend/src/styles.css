@@ -2974,6 +2974,16 @@ a {
   overflow-y: auto;
 }
 
+/* ImapComposeModal's to/cc/subject fields plus a multi-row body textarea -
+   same overflow issue as the two panels above. */
+.office-panel.imap-compose-panel {
+  height: auto;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
 .analytics-header {
   display: flex;
   flex-wrap: wrap;
