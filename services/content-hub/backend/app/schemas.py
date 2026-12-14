@@ -62,6 +62,12 @@ class MeetingScheduleRequest(BaseModel):
     attendees: list[AttendeeEmail] = Field(default_factory=list, max_length=50)
 
 
+class MeetingConflictCheckRequest(BaseModel):
+    scheduled_at: datetime
+    duration_minutes: int = Field(default=30, ge=5, le=480)
+    exclude_meeting_id: Optional[str] = Field(default=None, max_length=36)
+
+
 class MeetingUpdateRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=300)
     description: Optional[str] = Field(default=None, max_length=4000)

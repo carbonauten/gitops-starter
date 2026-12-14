@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { checkMeetingConflicts, type MeetingConflict } from "../api/client";
 import { EmailChipInput } from "./EmailChipInput";
 import { MeetingTimezoneSelect } from "./MeetingTimezoneSelect";
 import { browserTimezone, isoToZonedDateTime, zonedDateTimeToIso } from "../utils/meetingTime";
@@ -29,11 +30,15 @@ function defaultDateTime(timeZone: string): { date: string; time: string } {
 export function MeetingScheduleModal({
   mode,
   initialValues,
+  meetingId,
   onSubmit,
   onClose,
 }: {
   mode: "create" | "edit";
   initialValues?: MeetingScheduleFormValues;
+  /** The meeting being edited (mode === "edit") - excluded from the
+   * double-booking check so editing a meeting never flags itself. */
+  meetingId?: string;
   onSubmit: (values: MeetingScheduleFormValues) => Promise<void>;
   onClose: () => void;
 }) {
@@ -50,6 +55,41 @@ export function MeetingScheduleModal({
   const [attendees, setAttendees] = useState<string[]>(initialValues?.attendees || []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [conflicts, setConflicts] = useState<MeetingConflict[]>([]);
+
+  // Non-blocking double-booking check: re-runs (debounced) whenever the
+  // date/time/duration/timezone change, independently of submit - the user
+  // can always still save regardless of what this finds.
+  useEffect(() => {
+    if (!date || !time) {
+      setConflicts([]);
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(() => {
+      let scheduledAt: string;
+      try {
+        scheduledAt = zonedDateTimeToIso(date, time, timezone);
+      } catch {
+        return;
+      }
+      checkMeetingConflicts({
+        scheduled_at: scheduledAt,
+        duration_minutes: duration,
+        exclude_meeting_id: meetingId,
+      })
+        .then((result) => {
+          if (!stale) setConflicts(result);
+        })
+        .catch(() => {
+          if (!stale) setConflicts([]);
+        });
+    }, 400);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [date, time, duration, timezone, meetingId]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -140,6 +180,22 @@ export function MeetingScheduleModal({
             />
             <span className="muted">{t("meetings.attendeesHint")}</span>
           </label>
+          {conflicts.length > 0 ? (
+            <div className="meeting-conflict-warning" role="status">
+              {conflicts.map((conflict) => (
+                <p key={conflict.id} className="warning-text">
+                  {t("meetings.conflictWarning", {
+                    time: new Intl.DateTimeFormat(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                      timeZone: timezone,
+                    }).format(new Date(conflict.scheduled_at)),
+                    title: conflict.title,
+                  })}
+                </p>
+              ))}
+            </div>
+          ) : null}
           {error ? <p className="error-text">{error}</p> : null}
           <button type="submit" className="primary-button" disabled={busy}>
             {busy ? t("common.loading") : mode === "edit" ? t("meetings.editSubmit") : t("meetings.scheduleSubmit")}

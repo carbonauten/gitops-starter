@@ -26,6 +26,12 @@ RECENT_WINDOW_HOURS = 12
 LIVE_GRACE_MINUTES = 15  # a scheduled call still shows as "live" a bit past its nominal end
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
+# Pagination defaults for the list_* functions below. MAX_LIST_LIMIT caps
+# what a caller can request via the `limit` query param so a crafted request
+# can't force an unbounded table scan.
+DEFAULT_LIST_LIMIT = 20
+MAX_LIST_LIMIT = 100
+
 
 def _as_utc(value: datetime) -> datetime:
     """SQLite (used in tests/dev) doesn't round-trip tzinfo through
@@ -33,6 +39,57 @@ def _as_utc(value: datetime) -> datetime:
     naive even though we stored it as UTC-aware - normalize before any
     comparison/arithmetic against a tz-aware "now"."""
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _clamp_limit(limit: int) -> int:
+    # Callers (the routes) request limit+1 internally to detect "has_more"
+    # without a separate COUNT query, so the ceiling here is MAX_LIST_LIMIT+1
+    # - the public `limit` query param itself is still capped at
+    # MAX_LIST_LIMIT via its own Query(le=MAX_LIST_LIMIT) validation.
+    return max(1, min(int(limit or DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT + 1))
+
+
+def _escape_like(value: str) -> str:
+    """Escapes LIKE/ILIKE wildcard characters in free-text search input so a
+    literal "%" or "_" in a title/email is matched literally instead of
+    acting as a wildcard. The value itself is still passed as a bound
+    parameter (never interpolated into SQL text), so this is a correctness
+    fix, not a SQL-injection concern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _apply_status_filter(stmt, status: str):
+    """`status` is one of "scheduled" | "cancelled" | "all" - any other
+    value is treated as "scheduled" (the pre-existing default behaviour of
+    excluding cancelled meetings)."""
+    if status == "all":
+        return stmt
+    if status == "cancelled":
+        return stmt.where(Meeting.status == "cancelled")
+    return stmt.where(Meeting.status == "scheduled")
+
+
+def _apply_text_filters(
+    stmt,
+    *,
+    search: str | None = None,
+    attendee: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+):
+    """Shared search/filter params for all list_* functions below. `attendee`
+    uses a correlated EXISTS (via the ORM relationship's `.any()`) rather
+    than a JOIN, so it can't multiply result rows and break pagination."""
+    if search and search.strip():
+        stmt = stmt.where(Meeting.title.ilike(f"%{_escape_like(search.strip())}%", escape="\\"))
+    if attendee and attendee.strip():
+        needle = f"%{_escape_like(attendee.strip())}%"
+        stmt = stmt.where(Meeting.attendees.any(MeetingAttendee.email.ilike(needle, escape="\\")))
+    if date_from is not None:
+        stmt = stmt.where(Meeting.scheduled_at >= _as_utc(date_from))
+    if date_to is not None:
+        stmt = stmt.where(Meeting.scheduled_at <= _as_utc(date_to))
+    return stmt
 
 
 def _new_room_name() -> str:
@@ -226,46 +283,159 @@ def cancel_meeting(db: Session, *, meeting_id: str) -> dict[str, Any]:
     }
 
 
-def list_recent_meetings(db: Session, *, limit: int = 20) -> list[dict[str, Any]]:
+def list_recent_meetings(
+    db: Session,
+    *,
+    limit: int = DEFAULT_LIST_LIMIT,
+    offset: int = 0,
+    search: str | None = None,
+    attendee: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    status: str = "scheduled",
+) -> list[dict[str, Any]]:
     """Instant calls, plus scheduled meetings whose time has already arrived
-    - i.e. everything that's plausibly joinable right now."""
+    - i.e. everything that's plausibly joinable right now. The "live" window
+    check (ends_at >= now) is done in Python after the DB query, same as
+    before, so offset/limit are also applied in Python, on the filtered
+    list."""
     now = datetime.now(timezone.utc)
+    offset = max(0, int(offset or 0))
+    limit = _clamp_limit(limit)
     instant_cutoff = now - timedelta(hours=RECENT_WINDOW_HOURS)
     scheduled_lookback = now - timedelta(days=1)
 
-    rows = db.scalars(
-        select(Meeting)
-        .where(
-            Meeting.status != "cancelled",
-            or_(
-                and_(Meeting.scheduled_at.is_(None), Meeting.created_at >= instant_cutoff),
-                and_(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at >= scheduled_lookback, Meeting.scheduled_at <= now),
-            ),
-        )
-        .order_by(Meeting.created_at.desc())
-    ).all()
+    stmt = select(Meeting).where(
+        or_(
+            and_(Meeting.scheduled_at.is_(None), Meeting.created_at >= instant_cutoff),
+            and_(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at >= scheduled_lookback, Meeting.scheduled_at <= now),
+        ),
+    )
+    stmt = _apply_status_filter(stmt, status)
+    stmt = _apply_text_filters(stmt, search=search, attendee=attendee, date_from=date_from, date_to=date_to)
+
+    rows = db.scalars(stmt.order_by(Meeting.created_at.desc())).all()
 
     live: list[Meeting] = []
     for row in rows:
         if row.scheduled_at is None:
             live.append(row)
             continue
+        if row.status == "cancelled":
+            # No "live" grace-window concept applies to a cancelled meeting
+            # (it was excluded from the default query above already) - only
+            # reached when status="all"/"cancelled" explicitly widened the
+            # filter, in which case it belongs in the result as-is.
+            live.append(row)
+            continue
         ends_at = _as_utc(row.scheduled_at) + timedelta(minutes=(row.duration_minutes or 30) + LIVE_GRACE_MINUTES)
         if ends_at >= now:
             live.append(row)
 
-    return [_serialize(row) for row in live[:limit]]
+    return [_serialize(row) for row in live[offset : offset + limit]]
 
 
-def list_upcoming_meetings(db: Session, *, limit: int = 20) -> list[dict[str, Any]]:
+def list_upcoming_meetings(
+    db: Session,
+    *,
+    limit: int = DEFAULT_LIST_LIMIT,
+    offset: int = 0,
+    search: str | None = None,
+    attendee: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    status: str = "scheduled",
+) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
-    rows = db.scalars(
-        select(Meeting)
-        .where(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at > now, Meeting.status != "cancelled")
-        .order_by(Meeting.scheduled_at.asc())
-        .limit(limit)
-    ).all()
+    offset = max(0, int(offset or 0))
+    limit = _clamp_limit(limit)
+
+    stmt = select(Meeting).where(Meeting.scheduled_at.isnot(None), Meeting.scheduled_at > now)
+    stmt = _apply_status_filter(stmt, status)
+    stmt = _apply_text_filters(stmt, search=search, attendee=attendee, date_from=date_from, date_to=date_to)
+
+    rows = db.scalars(stmt.order_by(Meeting.scheduled_at.asc()).offset(offset).limit(limit)).all()
     return [_serialize(row) for row in rows]
+
+
+def list_meeting_history(
+    db: Session,
+    *,
+    limit: int = DEFAULT_LIST_LIMIT,
+    offset: int = 0,
+    search: str | None = None,
+    attendee: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    status: str = "all",
+) -> list[dict[str, Any]]:
+    """Meetings that are no longer "upcoming": either their scheduled time
+    has already passed, or they were cancelled (even if that cancellation
+    happened before the original start time) - ordered most-recent-first.
+    Unlike list_recent_meetings this is a straight SQL query (no live-window
+    check), so offset/limit are applied at the DB level."""
+    now = datetime.now(timezone.utc)
+    offset = max(0, int(offset or 0))
+    limit = _clamp_limit(limit)
+
+    stmt = select(Meeting).where(
+        Meeting.scheduled_at.isnot(None),
+        or_(Meeting.scheduled_at < now, Meeting.status == "cancelled"),
+    )
+    stmt = _apply_status_filter(stmt, status)
+    stmt = _apply_text_filters(stmt, search=search, attendee=attendee, date_from=date_from, date_to=date_to)
+
+    rows = db.scalars(stmt.order_by(Meeting.scheduled_at.desc()).offset(offset).limit(limit)).all()
+    return [_serialize(row) for row in rows]
+
+
+def find_overlapping_meetings(
+    db: Session,
+    *,
+    user_id: str,
+    scheduled_at: datetime,
+    duration_minutes: int,
+    exclude_meeting_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Other still-scheduled meetings created by this same user whose time
+    range overlaps [scheduled_at, scheduled_at + duration_minutes). Purely
+    informational: callers (the check-conflicts route) show this as a
+    non-blocking warning, it never prevents scheduling/updating a meeting.
+    `exclude_meeting_id` lets editing a meeting skip comparing it against
+    itself."""
+    if not user_id:
+        return []
+
+    start = _as_utc(scheduled_at)
+    duration = max(5, min(int(duration_minutes or 30), 8 * 60))
+    end = start + timedelta(minutes=duration)
+
+    stmt = select(Meeting).where(
+        Meeting.created_by_id == user_id,
+        Meeting.status == "scheduled",
+        Meeting.scheduled_at.isnot(None),
+    )
+    if exclude_meeting_id:
+        stmt = stmt.where(Meeting.id != exclude_meeting_id)
+
+    overlapping: list[Meeting] = []
+    for row in db.scalars(stmt).all():
+        row_start = _as_utc(row.scheduled_at)
+        row_end = row_start + timedelta(minutes=row.duration_minutes or 30)
+        # Half-open interval overlap check: [start, end) intersects
+        # [row_start, row_end) iff each starts before the other ends.
+        if row_start < end and start < row_end:
+            overlapping.append(row)
+
+    overlapping.sort(key=lambda row: _as_utc(row.scheduled_at))
+    return [
+        {
+            "id": row.id,
+            "title": row.title or "Meeting",
+            "scheduled_at": _as_utc(row.scheduled_at).isoformat(),
+        }
+        for row in overlapping
+    ]
 
 
 def _ics_escape(value: str) -> str:

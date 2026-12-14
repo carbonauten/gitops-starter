@@ -1016,14 +1016,60 @@ export type Meeting = {
   ics_url: string;
 };
 
-export async function fetchMeetings(): Promise<Meeting[]> {
-  const payload = await request<{ meetings: Meeting[] }>("/api/meetings");
-  return payload.meetings;
+export type MeetingListFilters = {
+  search?: string;
+  attendee?: string;
+  date_from?: string;
+  date_to?: string;
+  status?: "scheduled" | "cancelled" | "all";
+  limit?: number;
+  offset?: number;
+};
+
+export type MeetingListResult = {
+  meetings: Meeting[];
+  has_more: boolean;
+};
+
+function meetingListQuery(filters?: MeetingListFilters): string {
+  const params = new URLSearchParams();
+  if (filters?.search) params.set("search", filters.search);
+  if (filters?.attendee) params.set("attendee", filters.attendee);
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.limit) params.set("limit", String(filters.limit));
+  if (filters?.offset) params.set("offset", String(filters.offset));
+  return params.toString();
 }
 
-export async function fetchUpcomingMeetings(): Promise<Meeting[]> {
-  const payload = await request<{ meetings: Meeting[] }>("/api/meetings/upcoming");
-  return payload.meetings;
+export async function fetchMeetings(filters?: MeetingListFilters): Promise<MeetingListResult> {
+  const query = meetingListQuery(filters);
+  return request<MeetingListResult>(`/api/meetings${query ? `?${query}` : ""}`);
+}
+
+export async function fetchUpcomingMeetings(filters?: MeetingListFilters): Promise<MeetingListResult> {
+  const query = meetingListQuery(filters);
+  return request<MeetingListResult>(`/api/meetings/upcoming${query ? `?${query}` : ""}`);
+}
+
+export async function fetchMeetingHistory(filters?: MeetingListFilters): Promise<MeetingListResult> {
+  const query = meetingListQuery(filters);
+  return request<MeetingListResult>(`/api/meetings/history${query ? `?${query}` : ""}`);
+}
+
+export type MeetingConflict = { id: string; title: string; scheduled_at: string };
+
+export async function checkMeetingConflicts(payload: {
+  scheduled_at: string;
+  duration_minutes: number;
+  exclude_meeting_id?: string;
+}): Promise<MeetingConflict[]> {
+  const result = await request<{ conflicts: MeetingConflict[] }>("/api/meetings/check-conflicts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return result.conflicts;
 }
 
 export async function createMeeting(title = ""): Promise<Meeting> {
