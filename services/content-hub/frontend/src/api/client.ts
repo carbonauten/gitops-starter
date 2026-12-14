@@ -139,6 +139,27 @@ export type FileBrowseResult = {
   files: FileBrowseItem[];
   folder_tree?: FileFolderNode[];
   mock?: boolean;
+  total?: number;
+  has_more?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+export type FileTypeFilter = "document" | "image" | "pdf" | "spreadsheet" | "archive" | "other";
+export type FileSortField = "name" | "date" | "size" | "uploader";
+export type SortOrder = "asc" | "desc";
+export type FileBrowseScope = "all" | "folder";
+
+export type FileBrowseFilters = {
+  fileType?: FileTypeFilter;
+  uploadedBy?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  sort?: FileSortField;
+  order?: SortOrder;
+  scope?: FileBrowseScope;
+  limit?: number;
+  offset?: number;
 };
 
 export type FileSource = {
@@ -1212,10 +1233,20 @@ export async function browseFiles(
   source: FileSource["id"],
   itemId?: string,
   q?: string,
+  filters?: FileBrowseFilters,
 ): Promise<FileBrowseResult> {
   const params = new URLSearchParams({ source });
   if (itemId) params.set("item_id", itemId);
   if (q) params.set("q", q);
+  if (filters?.fileType) params.set("file_type", filters.fileType);
+  if (filters?.uploadedBy) params.set("uploaded_by", filters.uploadedBy);
+  if (filters?.dateFrom) params.set("date_from", filters.dateFrom);
+  if (filters?.dateTo) params.set("date_to", filters.dateTo);
+  if (filters?.sort) params.set("sort", filters.sort);
+  if (filters?.order) params.set("order", filters.order);
+  if (filters?.scope) params.set("scope", filters.scope);
+  if (typeof filters?.limit === "number") params.set("limit", String(filters.limit));
+  if (typeof filters?.offset === "number") params.set("offset", String(filters.offset));
   return request<FileBrowseResult>(`/api/files/browse?${params.toString()}`);
 }
 
