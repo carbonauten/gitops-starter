@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { checkMeetingConflicts, type MeetingConflict } from "../api/client";
+import { checkMeetingConflicts, type MeetingConflict, type MeetingRecurrenceInput } from "../api/client";
 import { EmailChipInput } from "./EmailChipInput";
 import { MeetingTimezoneSelect } from "./MeetingTimezoneSelect";
+import { defaultRecurrenceValue, RecurrenceSelect, toRecurrencePayload, type RecurrenceValue } from "./RecurrenceSelect";
 import { browserTimezone, isoToZonedDateTime, zonedDateTimeToIso } from "../utils/meetingTime";
 
 export type MeetingScheduleFormValues = {
@@ -13,6 +14,9 @@ export type MeetingScheduleFormValues = {
   duration_minutes: number;
   timezone: string;
   attendees: string[];
+  /** Only ever set when creating a brand-new meeting (mode === "create") -
+   * recurrence doesn't apply to editing a single existing occurrence. */
+  recurrence?: MeetingRecurrenceInput | null;
 };
 
 function defaultDateTime(timeZone: string): { date: string; time: string } {
@@ -53,6 +57,7 @@ export function MeetingScheduleModal({
   const [time, setTime] = useState(initialDateTime.time);
   const [duration, setDuration] = useState(initialValues?.duration_minutes || 30);
   const [attendees, setAttendees] = useState<string[]>(initialValues?.attendees || []);
+  const [recurrence, setRecurrence] = useState<RecurrenceValue>(defaultRecurrenceValue());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflicts, setConflicts] = useState<MeetingConflict[]>([]);
@@ -104,6 +109,7 @@ export function MeetingScheduleModal({
         duration_minutes: duration,
         timezone,
         attendees,
+        recurrence: mode === "create" ? toRecurrencePayload(recurrence) : undefined,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -180,6 +186,9 @@ export function MeetingScheduleModal({
             />
             <span className="muted">{t("meetings.attendeesHint")}</span>
           </label>
+          {mode === "create" ? (
+            <RecurrenceSelect value={recurrence} onChange={setRecurrence} scheduledDate={date} />
+          ) : null}
           {conflicts.length > 0 ? (
             <div className="meeting-conflict-warning" role="status">
               {conflicts.map((conflict) => (

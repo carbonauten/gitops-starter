@@ -589,3 +589,228 @@ def test_updating_meeting_into_a_conflict_is_not_blocked(auth_client):
         json={"scheduled_at": (start + timedelta(minutes=10)).isoformat()},
     )
     assert response.status_code == 200
+
+
+# --- recurring meetings -------------------------------------------------------
+
+
+def _schedule_recurring(client, *, title="Standup", scheduled_at=None, duration_minutes=30, attendees=None, recurrence):
+    scheduled_at = scheduled_at or (datetime.now(timezone.utc) + timedelta(days=1))
+    payload = {
+        "title": title,
+        "scheduled_at": scheduled_at.isoformat(),
+        "duration_minutes": duration_minutes,
+        "attendees": attendees or [],
+        "recurrence": recurrence,
+    }
+    return client.post("/api/meetings/schedule", json=payload)
+
+
+def test_schedule_recurring_meeting_creates_series_with_shared_recurrence_id(auth_client):
+    response = _schedule_recurring(auth_client, recurrence={"freq": "daily", "count": 3})
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert len(payload["meetings"]) == 3
+    recurrence_ids = {m["recurrence_id"] for m in payload["meetings"]}
+    assert len(recurrence_ids) == 1
+    assert None not in recurrence_ids
+    assert [m["recurrence_index"] for m in payload["meetings"]] == [0, 1, 2]
+    assert all(m["recurrence_rule"] == "DAILY" for m in payload["meetings"])
+
+
+def test_schedule_recurring_meeting_weekly_dates_are_a_week_apart(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(auth_client, scheduled_at=start, recurrence={"freq": "weekly", "count": 3})
+    assert response.status_code == 200
+    dates = [datetime.fromisoformat(m["scheduled_at"]) for m in response.json()["meetings"]]
+    assert dates[1] - dates[0] == timedelta(weeks=1)
+    assert dates[2] - dates[1] == timedelta(weeks=1)
+
+
+def test_schedule_recurring_meeting_biweekly_dates_are_two_weeks_apart(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(auth_client, scheduled_at=start, recurrence={"freq": "biweekly", "count": 3})
+    assert response.status_code == 200
+    dates = [datetime.fromisoformat(m["scheduled_at"]) for m in response.json()["meetings"]]
+    assert dates[1] - dates[0] == timedelta(weeks=2)
+    assert dates[2] - dates[1] == timedelta(weeks=2)
+
+
+def test_schedule_recurring_meeting_monthly_dates_advance_by_calendar_month(auth_client):
+    start = datetime(2030, 1, 31, 9, 0, tzinfo=timezone.utc)  # a fixed, safely-future date
+    response = _schedule_recurring(auth_client, scheduled_at=start, recurrence={"freq": "monthly", "count": 3})
+    assert response.status_code == 200
+    dates = [datetime.fromisoformat(m["scheduled_at"]) for m in response.json()["meetings"]]
+    assert [d.month for d in dates] == [1, 2, 3]
+    assert [d.day for d in dates] == [31, 28, 31]  # Feb clamped, not overflowed into March
+
+
+def test_schedule_recurring_meeting_rejects_both_until_and_count(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(
+        auth_client,
+        scheduled_at=start,
+        recurrence={"freq": "weekly", "until": (start + timedelta(weeks=5)).date().isoformat(), "count": 5},
+    )
+    assert response.status_code == 422
+
+
+def test_schedule_recurring_meeting_rejects_neither_until_nor_count(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(auth_client, scheduled_at=start, recurrence={"freq": "weekly"})
+    assert response.status_code == 422
+
+
+def test_schedule_recurring_meeting_rejects_count_over_52(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(auth_client, scheduled_at=start, recurrence={"freq": "daily", "count": 53})
+    assert response.status_code == 422
+
+
+def test_schedule_recurring_meeting_rejects_until_implying_over_52(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(
+        auth_client,
+        scheduled_at=start,
+        recurrence={"freq": "daily", "until": (start + timedelta(days=200)).date().isoformat()},
+    )
+    assert response.status_code == 422
+
+
+def test_schedule_recurring_meeting_accepts_exactly_52_occurrences(auth_client):
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    response = _schedule_recurring(auth_client, scheduled_at=start, recurrence={"freq": "daily", "count": 52})
+    assert response.status_code == 200
+    assert len(response.json()["meetings"]) == 52
+
+
+def test_schedule_recurring_meeting_calendar_failure_on_one_occurrence_does_not_abort_series(auth_client):
+    """A transient Outlook/mailbox.org failure on one occurrence (e.g. the
+    3rd call) must not stop the remaining occurrences in the series from
+    being created."""
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+
+    outlook_mock = AsyncMock(side_effect=[
+        "outlook-evt-0",
+        "outlook-evt-1",
+        RuntimeError("Graph API transient failure"),
+        "outlook-evt-3",
+        "outlook-evt-4",
+    ])
+
+    with (
+        patch("app.routes.meetings.create_outlook_calendar_event", new=outlook_mock),
+        patch("app.routes.meetings.send_mailbox_org_invite", return_value=(True, "mbx-uid")),
+    ):
+        response = _schedule_recurring(
+            auth_client,
+            scheduled_at=start,
+            attendees=["anna@example.com"],
+            recurrence={"freq": "daily", "count": 5},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["meetings"]) == 5
+    recurrence_ids = {m["recurrence_id"] for m in payload["meetings"]}
+    assert len(recurrence_ids) == 1
+    assert [m["recurrence_index"] for m in payload["meetings"]] == [0, 1, 2, 3, 4]
+    assert outlook_mock.call_count == 5
+
+
+# --- recurring meetings: scope="this" vs scope="following" -------------------
+
+
+def test_update_recurring_meeting_scope_following_via_api(auth_client):
+    created = _schedule_recurring(auth_client, recurrence={"freq": "weekly", "count": 3})
+    meetings = created.json()["meetings"]
+    middle_id = meetings[1]["id"]
+
+    response = auth_client.patch(
+        f"/api/meetings/{middle_id}",
+        json={"title": "Renamed", "scope": "following"},
+    )
+    assert response.status_code == 200
+
+    history = auth_client.get("/api/meetings/upcoming", params={"limit": 100}).json()["meetings"]
+    by_id = {m["id"]: m for m in history}
+    assert by_id[meetings[0]["id"]]["title"] != "Renamed"
+    assert by_id[meetings[1]["id"]]["title"] == "Renamed"
+    assert by_id[meetings[2]["id"]]["title"] == "Renamed"
+
+
+def test_update_recurring_meeting_scope_this_via_api_only_touches_target(auth_client):
+    created = _schedule_recurring(auth_client, recurrence={"freq": "weekly", "count": 3})
+    meetings = created.json()["meetings"]
+    middle_id = meetings[1]["id"]
+
+    response = auth_client.patch(
+        f"/api/meetings/{middle_id}",
+        json={"title": "Renamed", "scope": "this"},
+    )
+    assert response.status_code == 200
+
+    upcoming = auth_client.get("/api/meetings/upcoming", params={"limit": 100}).json()["meetings"]
+    by_id = {m["id"]: m for m in upcoming}
+    assert by_id[meetings[0]["id"]]["title"] != "Renamed"
+    assert by_id[meetings[1]["id"]]["title"] == "Renamed"
+    assert by_id[meetings[2]["id"]]["title"] != "Renamed"
+
+
+def test_update_non_recurring_meeting_ignores_scope_following_gracefully(auth_client):
+    meeting = _schedule(auth_client, title="Standalone")
+
+    response = auth_client.patch(
+        f"/api/meetings/{meeting['id']}",
+        json={"title": "Renamed", "scope": "following"},
+    )
+    assert response.status_code == 200
+    assert response.json()["meeting"]["title"] == "Renamed"
+
+
+def test_cancel_recurring_meeting_scope_following_via_api(auth_client):
+    created = _schedule_recurring(auth_client, recurrence={"freq": "weekly", "count": 3})
+    meetings = created.json()["meetings"]
+    middle_id = meetings[1]["id"]
+
+    response = auth_client.post(f"/api/meetings/{middle_id}/cancel", params={"scope": "following"})
+    assert response.status_code == 200
+
+    history = auth_client.get("/api/meetings/history", params={"limit": 100, "status": "cancelled"}).json()[
+        "meetings"
+    ]
+    cancelled_ids = {m["id"] for m in history}
+    assert meetings[0]["id"] not in cancelled_ids
+    assert meetings[1]["id"] in cancelled_ids
+    assert meetings[2]["id"] in cancelled_ids
+
+
+def test_cancel_recurring_meeting_scope_this_via_api_only_touches_target(auth_client):
+    created = _schedule_recurring(auth_client, recurrence={"freq": "weekly", "count": 3})
+    meetings = created.json()["meetings"]
+    middle_id = meetings[1]["id"]
+
+    response = auth_client.post(f"/api/meetings/{middle_id}/cancel", params={"scope": "this"})
+    assert response.status_code == 200
+
+    history = auth_client.get("/api/meetings/history", params={"limit": 100, "status": "cancelled"}).json()[
+        "meetings"
+    ]
+    cancelled_ids = {m["id"] for m in history}
+    assert cancelled_ids == {middle_id}
+
+
+def test_cancel_non_recurring_meeting_ignores_scope_following_gracefully(auth_client):
+    meeting = _schedule(auth_client, title="Standalone")
+
+    response = auth_client.post(f"/api/meetings/{meeting['id']}/cancel", params={"scope": "following"})
+    assert response.status_code == 200
+    assert response.json()["meeting"]["status"] == "cancelled"
+
+
+def test_standalone_meeting_response_has_null_recurrence_fields(auth_client):
+    meeting = _schedule(auth_client, title="Standalone")
+    assert meeting["recurrence_id"] is None
+    assert meeting["recurrence_rule"] is None
+    assert meeting["recurrence_index"] is None

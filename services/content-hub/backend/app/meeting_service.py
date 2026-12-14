@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import calendar
 import logging
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import date, datetime, time as dt_time, timedelta, timezone
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
@@ -32,6 +34,20 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DEFAULT_LIST_LIMIT = 20
 MAX_LIST_LIMIT = 100
 
+# Recurring meetings are materialized as individual Meeting rows (see
+# generate_occurrence_datetimes below) rather than synced to the calendar
+# providers as a native recurring event, so an unbounded `until` can't be
+# allowed to generate an unbounded number of rows/calendar invites - 52 is a
+# year of weekly occurrences, a generous but still finite ceiling.
+MAX_RECURRENCE_OCCURRENCES = 52
+RecurrenceFreq = Literal["daily", "weekly", "biweekly", "monthly"]
+RECURRENCE_FREQ_TO_RULE: dict[str, str] = {
+    "daily": "DAILY",
+    "weekly": "WEEKLY",
+    "biweekly": "BIWEEKLY",
+    "monthly": "MONTHLY",
+}
+
 
 def _as_utc(value: datetime) -> datetime:
     """SQLite (used in tests/dev) doesn't round-trip tzinfo through
@@ -39,6 +55,105 @@ def _as_utc(value: datetime) -> datetime:
     naive even though we stored it as UTC-aware - normalize before any
     comparison/arithmetic against a tz-aware "now"."""
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _recurrence_zone(timezone_name: str) -> ZoneInfo | timezone:
+    try:
+        return ZoneInfo(timezone_name)
+    except Exception:
+        return timezone.utc
+
+
+def _add_months(value: datetime, months: int) -> datetime:
+    """Calendar-month addition, clamping the day-of-month into the target
+    month (e.g. Jan 31 + 1 month -> Feb 28/29) instead of overflowing into
+    the month after."""
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+def _advance_occurrence(first_local: datetime, freq: str, index: int) -> datetime:
+    """The `index`-th (0-based) occurrence after `first_local`, expressed in
+    `first_local`'s own (aware, zoneinfo-backed) tzinfo. Adding a timedelta
+    to a zoneinfo-aware datetime re-resolves the UTC offset lazily from the
+    resulting wall-clock fields rather than baking in the offset at the
+    moment of the add, so this keeps the same local wall-clock time (e.g.
+    9:00 Europe/Berlin) across a DST transition instead of drifting by an
+    hour - no manual offset math needed. Calendar-month arithmetic for
+    "monthly" is handled separately via _add_months since a month isn't a
+    fixed number of days."""
+    if freq == "daily":
+        return first_local + timedelta(days=index)
+    if freq == "weekly":
+        return first_local + timedelta(weeks=index)
+    if freq == "biweekly":
+        return first_local + timedelta(weeks=2 * index)
+    if freq == "monthly":
+        return _add_months(first_local, index)
+    raise ValueError(f"unknown recurrence freq: {freq!r}")
+
+
+def generate_occurrence_datetimes(
+    scheduled_at: datetime,
+    *,
+    timezone_name: str,
+    freq: str,
+    count: int,
+) -> list[datetime]:
+    """Materializes `count` occurrence instants (index 0 is `scheduled_at`
+    itself) for a recurring series, advancing in the series' own timezone's
+    wall-clock time rather than in fixed UTC deltas - see _advance_occurrence
+    for why that matters across DST transitions."""
+    tz = _recurrence_zone(timezone_name)
+    first_local = _as_utc(scheduled_at).astimezone(tz)
+    return [_advance_occurrence(first_local, freq, index).astimezone(timezone.utc) for index in range(max(0, count))]
+
+
+def count_occurrences_until(
+    scheduled_at: datetime,
+    *,
+    timezone_name: str,
+    freq: str,
+    until: date,
+) -> int:
+    """How many occurrences a recurring series starting at `scheduled_at`
+    would generate before and including `until` (a calendar date in the
+    series' own timezone, inclusive through its last local instant). Stops
+    early once it's clear the cap is exceeded, so a bogus far-future `until`
+    can't make this loop unboundedly - callers use this only to validate
+    against MAX_RECURRENCE_OCCURRENCES, never to materialize the result."""
+    tz = _recurrence_zone(timezone_name)
+    first_local = _as_utc(scheduled_at).astimezone(tz)
+    until_end = datetime.combine(until, dt_time.max, tzinfo=tz)
+
+    count = 0
+    while count <= MAX_RECURRENCE_OCCURRENCES + 1:
+        if _advance_occurrence(first_local, freq, count) > until_end:
+            break
+        count += 1
+    return count
+
+
+def resolve_recurrence_count(
+    scheduled_at: datetime,
+    *,
+    timezone_name: str,
+    freq: str,
+    count: int | None,
+    until: date | None,
+) -> int:
+    """Shared by the schema validator (which only knows `until`/`count` as
+    entered) and the scheduling route (which needs the concrete number of
+    occurrences to generate): `count` wins when given directly, otherwise
+    it's derived from `until`."""
+    if count is not None:
+        return count
+    if until is not None:
+        return count_occurrences_until(scheduled_at, timezone_name=timezone_name, freq=freq, until=until)
+    return 1
 
 
 def _clamp_limit(limit: int) -> int:
@@ -117,6 +232,12 @@ def _serialize(meeting: Meeting) -> dict[str, Any]:
         "url": meeting_url(meeting.room_name),
         "domain": JITSI_DOMAIN,
         "ics_url": f"/api/meetings/{meeting.id}/ics",
+        # NULL on a standalone meeting - a non-null recurrence_id tells the
+        # frontend this meeting belongs to a series, so it can offer the
+        # "this" vs "this and following" choice on edit/cancel.
+        "recurrence_id": meeting.recurrence_id,
+        "recurrence_rule": meeting.recurrence_rule,
+        "recurrence_index": meeting.recurrence_index,
     }
 
 
@@ -156,7 +277,18 @@ def schedule_meeting(
     description: str = "",
     timezone_name: str = "UTC",
     attendee_emails: list[str] | None = None,
+    recurrence_id: str | None = None,
+    recurrence_rule: str | None = None,
+    recurrence_index: int | None = None,
 ) -> dict[str, Any]:
+    """Schedules one meeting. For a recurring series, the caller (the
+    /schedule route) generates each occurrence's `scheduled_at` up front via
+    generate_occurrence_datetimes and calls this once per occurrence, passing
+    the same `recurrence_id` (a fresh UUID shared by the whole series) and an
+    incrementing `recurrence_index` - each occurrence is otherwise an
+    entirely ordinary meeting, with its own Outlook event / mailbox.org
+    invite created by the exact same per-meeting flow as a standalone
+    meeting (see routes/meetings.py's _sync_calendar_for_schedule)."""
     if scheduled_at.tzinfo is None:
         scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
     duration = max(5, min(int(duration_minutes or 30), 8 * 60))
@@ -171,6 +303,9 @@ def schedule_meeting(
         duration_minutes=duration,
         timezone=(timezone_name or "UTC").strip() or "UTC",
         status="scheduled",
+        recurrence_id=recurrence_id,
+        recurrence_rule=recurrence_rule,
+        recurrence_index=recurrence_index,
     )
     for email in attendee_emails or []:
         meeting.attendees.append(MeetingAttendee(email=email))
@@ -199,20 +334,40 @@ def _assert_editable(meeting: Meeting) -> None:
         raise HTTPException(status_code=409, detail="meeting_already_started")
 
 
-def update_meeting(
-    db: Session,
-    *,
-    meeting_id: str,
-    title: str | None = None,
-    description: str | None = None,
-    scheduled_at: datetime | None = None,
-    duration_minutes: int | None = None,
-    timezone_name: str | None = None,
-    attendee_emails: list[str] | None = None,
-) -> dict[str, Any]:
-    meeting = get_meeting(db, meeting_id=meeting_id)
-    _assert_editable(meeting)
+def _resolve_following_targets(db: Session, meeting: Meeting) -> list[Meeting]:
+    """Every row in `meeting`'s series from its own position onward that is
+    still scheduled and still in the future - i.e. exactly the set "this and
+    all following" is meant to affect. `meeting` itself is always included
+    (it already passed _assert_editable, which guarantees it's scheduled and
+    not yet started). Already-cancelled or already-started siblings, and
+    anything with a smaller recurrence_index (the past of the series), are
+    never touched, regardless of scope."""
+    now = datetime.now(timezone.utc)
+    stmt = select(Meeting).where(
+        Meeting.recurrence_id == meeting.recurrence_id,
+        Meeting.recurrence_index.isnot(None),
+        Meeting.recurrence_index >= meeting.recurrence_index,
+        Meeting.status == "scheduled",
+        Meeting.scheduled_at.isnot(None),
+        Meeting.scheduled_at >= now,
+    )
+    return list(db.scalars(stmt.order_by(Meeting.recurrence_index.asc())).all())
 
+
+def _apply_update_to_meeting(
+    meeting: Meeting,
+    *,
+    title: str | None,
+    description: str | None,
+    scheduled_at: datetime | None,
+    duration_minutes: int | None,
+    timezone_name: str | None,
+    attendee_emails: list[str] | None,
+) -> dict[str, list[str]]:
+    """Mutates one Meeting row in place (no commit) and returns the
+    added/removed attendee diff for it. Factored out of update_meeting so
+    scope="following" can apply the exact same per-field logic to every
+    affected occurrence in one batch, then commit once."""
     if title is not None:
         meeting.title = title.strip()[:300] or "Meeting"
     if description is not None:
@@ -238,16 +393,80 @@ def update_meeting(
         for email in added:
             meeting.attendees.append(MeetingAttendee(email=email))
 
+    return {"added_attendees": added, "removed_attendees": removed}
+
+
+def update_meeting(
+    db: Session,
+    *,
+    meeting_id: str,
+    title: str | None = None,
+    description: str | None = None,
+    scheduled_at: datetime | None = None,
+    duration_minutes: int | None = None,
+    timezone_name: str | None = None,
+    attendee_emails: list[str] | None = None,
+    scope: str = "this",
+) -> dict[str, Any]:
+    """Updates `meeting_id`. `scope="following"` only means something when
+    the target meeting has a non-null recurrence_id - it then also applies
+    the same field changes to every later-or-equal, still-scheduled,
+    still-future occurrence in its series (never past ones). A standalone
+    meeting (recurrence_id is None) ignores `scope` entirely and behaves
+    exactly as scope="this" always has.
+
+    A `scheduled_at` change under scope="following" is applied as a *shift*:
+    the delta between the old and new time for the target meeting is added
+    to every other affected occurrence's own scheduled_at, preserving the
+    series' spacing instead of collapsing every occurrence onto one instant.
+
+    Returns the same top-level shape as before (keyed off the target meeting
+    itself, for backwards compatibility) plus a new "instances" list with
+    one entry per affected occurrence, which routes/meetings.py uses to run
+    the calendar-invite sync for each of them."""
+    meeting = get_meeting(db, meeting_id=meeting_id)
+    _assert_editable(meeting)
+
+    targets: list[Meeting] = [meeting]
+    time_delta: timedelta | None = None
+    if scope == "following" and meeting.recurrence_id:
+        targets = _resolve_following_targets(db, meeting)
+        if scheduled_at is not None:
+            new_scheduled_at = scheduled_at if scheduled_at.tzinfo else scheduled_at.replace(tzinfo=timezone.utc)
+            time_delta = new_scheduled_at - _as_utc(meeting.scheduled_at)
+
+    diffs: dict[str, dict[str, list[str]]] = {}
+    for target in targets:
+        target_scheduled_at = scheduled_at
+        if scheduled_at is not None and target.id != meeting.id and time_delta is not None:
+            target_scheduled_at = _as_utc(target.scheduled_at) + time_delta
+        diffs[target.id] = _apply_update_to_meeting(
+            target,
+            title=title,
+            description=description,
+            scheduled_at=target_scheduled_at,
+            duration_minutes=duration_minutes,
+            timezone_name=timezone_name,
+            attendee_emails=attendee_emails,
+        )
+
     db.commit()
-    db.refresh(meeting)
-    return {
-        "meeting": _serialize(meeting),
-        "added_attendees": added,
-        "removed_attendees": removed,
-        "attendee_emails": [attendee.email for attendee in meeting.attendees],
-        "outlook_event_id": meeting.outlook_event_id,
-        "mailbox_org_event_uid": meeting.mailbox_org_event_uid,
-    }
+    for target in targets:
+        db.refresh(target)
+
+    instances = [
+        {
+            "meeting": _serialize(target),
+            "added_attendees": diffs[target.id]["added_attendees"],
+            "removed_attendees": diffs[target.id]["removed_attendees"],
+            "attendee_emails": [attendee.email for attendee in target.attendees],
+            "outlook_event_id": target.outlook_event_id,
+            "mailbox_org_event_uid": target.mailbox_org_event_uid,
+        }
+        for target in targets
+    ]
+    primary = next(instance for instance in instances if instance["meeting"]["id"] == meeting.id)
+    return {**primary, "instances": instances}
 
 
 def set_meeting_external_ids(
@@ -268,19 +487,34 @@ def set_meeting_external_ids(
     db.commit()
 
 
-def cancel_meeting(db: Session, *, meeting_id: str) -> dict[str, Any]:
+def cancel_meeting(db: Session, *, meeting_id: str, scope: str = "this") -> dict[str, Any]:
+    """Cancels `meeting_id`, and - under the same scope="following" rules as
+    update_meeting above - every later-or-equal, still-scheduled, still-future
+    occurrence in its series. A standalone meeting ignores `scope`."""
     meeting = get_meeting(db, meeting_id=meeting_id)
     _assert_editable(meeting)
 
-    meeting.status = "cancelled"
+    targets: list[Meeting] = [meeting]
+    if scope == "following" and meeting.recurrence_id:
+        targets = _resolve_following_targets(db, meeting)
+
+    for target in targets:
+        target.status = "cancelled"
     db.commit()
-    db.refresh(meeting)
-    return {
-        "meeting": _serialize(meeting),
-        "attendee_emails": [attendee.email for attendee in meeting.attendees],
-        "outlook_event_id": meeting.outlook_event_id,
-        "mailbox_org_event_uid": meeting.mailbox_org_event_uid,
-    }
+    for target in targets:
+        db.refresh(target)
+
+    instances = [
+        {
+            "meeting": _serialize(target),
+            "attendee_emails": [attendee.email for attendee in target.attendees],
+            "outlook_event_id": target.outlook_event_id,
+            "mailbox_org_event_uid": target.mailbox_org_event_uid,
+        }
+        for target in targets
+    ]
+    primary = next(instance for instance in instances if instance["meeting"]["id"] == meeting.id)
+    return {**primary, "instances": instances}
 
 
 def list_recent_meetings(

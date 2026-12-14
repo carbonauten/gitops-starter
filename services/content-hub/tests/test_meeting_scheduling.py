@@ -1,19 +1,24 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from fastapi import HTTPException
 
 from app.meeting_service import (
+    MAX_RECURRENCE_OCCURRENCES,
     build_ics,
     cancel_meeting,
+    count_occurrences_until,
     create_meeting,
     find_overlapping_meetings,
+    generate_occurrence_datetimes,
     get_meeting,
     list_meeting_history,
     list_recent_meetings,
     list_upcoming_meetings,
     parse_attendee_emails,
+    resolve_recurrence_count,
     schedule_meeting,
     update_meeting,
 )
@@ -571,3 +576,378 @@ def test_find_overlapping_meetings_ignores_cancelled_meetings(db_session):
         db_session, user_id="user-1", scheduled_at=start, duration_minutes=60
     )
     assert conflicts == []
+
+
+# --- generate_occurrence_datetimes -------------------------------------------
+
+
+def test_generate_occurrence_datetimes_daily():
+    start = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc)
+    occurrences = generate_occurrence_datetimes(start, timezone_name="UTC", freq="daily", count=4)
+    assert occurrences == [start + timedelta(days=i) for i in range(4)]
+
+
+def test_generate_occurrence_datetimes_weekly():
+    start = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc)
+    occurrences = generate_occurrence_datetimes(start, timezone_name="UTC", freq="weekly", count=3)
+    assert occurrences == [start + timedelta(weeks=i) for i in range(3)]
+
+
+def test_generate_occurrence_datetimes_biweekly():
+    start = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc)
+    occurrences = generate_occurrence_datetimes(start, timezone_name="UTC", freq="biweekly", count=3)
+    assert occurrences == [start + timedelta(weeks=2 * i) for i in range(3)]
+
+
+def test_generate_occurrence_datetimes_monthly():
+    start = datetime(2026, 1, 31, 9, 0, tzinfo=timezone.utc)
+    occurrences = generate_occurrence_datetimes(start, timezone_name="UTC", freq="monthly", count=4)
+    # Jan 31 -> Feb (only 28 days in 2026) -> Mar 31 -> Apr 30 (clamped, not overflowed into May)
+    assert [o.month for o in occurrences] == [1, 2, 3, 4]
+    assert [o.day for o in occurrences] == [31, 28, 31, 30]
+
+
+def test_generate_occurrence_datetimes_first_occurrence_is_scheduled_at():
+    start = datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc)
+    occurrences = generate_occurrence_datetimes(start, timezone_name="UTC", freq="daily", count=1)
+    assert occurrences == [start]
+
+
+def test_generate_occurrence_datetimes_preserves_wall_clock_across_dst():
+    """A weekly 09:00 Europe/Berlin series spanning the March 2026 DST
+    transition (clocks go forward on 2026-03-29) must stay at 09:00 local
+    time every week - not drift by an hour in UTC terms, which is what a
+    naive "always add exactly 7*24h in UTC" implementation would do."""
+    start_local = datetime(2026, 3, 22, 9, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+    start_utc = start_local.astimezone(timezone.utc)
+
+    occurrences = generate_occurrence_datetimes(start_utc, timezone_name="Europe/Berlin", freq="weekly", count=3)
+
+    # Before the transition: CET = UTC+1, so 09:00 local is 08:00 UTC.
+    assert occurrences[0].astimezone(ZoneInfo("Europe/Berlin")).strftime("%H:%M") == "09:00"
+    assert occurrences[0].hour == 8
+    # After the transition (2026-03-29 onward): CEST = UTC+2, so 09:00 local
+    # is 07:00 UTC - the gap to the previous occurrence is 6 days 23 hours,
+    # not a flat 7*24h, which is exactly the DST-safety this is testing.
+    assert occurrences[1].astimezone(ZoneInfo("Europe/Berlin")).strftime("%H:%M") == "09:00"
+    assert occurrences[1].hour == 7
+    assert occurrences[1] - occurrences[0] == timedelta(days=6, hours=23)
+
+    assert occurrences[2].astimezone(ZoneInfo("Europe/Berlin")).strftime("%H:%M") == "09:00"
+    assert occurrences[2].hour == 7
+    assert occurrences[2] - occurrences[1] == timedelta(days=7)
+
+
+# --- count_occurrences_until / resolve_recurrence_count ----------------------
+
+
+def test_count_occurrences_until_boundary_exactly_at_cap():
+    start = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    # 52 weekly occurrences span from week 0 to week 51 inclusive.
+    until = (start + timedelta(weeks=MAX_RECURRENCE_OCCURRENCES - 1)).date()
+    count = count_occurrences_until(start, timezone_name="UTC", freq="weekly", until=until)
+    assert count == MAX_RECURRENCE_OCCURRENCES
+
+
+def test_count_occurrences_until_over_the_cap():
+    start = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    until = (start + timedelta(weeks=MAX_RECURRENCE_OCCURRENCES)).date()
+    count = count_occurrences_until(start, timezone_name="UTC", freq="weekly", until=until)
+    assert count > MAX_RECURRENCE_OCCURRENCES
+
+
+def test_resolve_recurrence_count_prefers_explicit_count():
+    start = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    count = resolve_recurrence_count(start, timezone_name="UTC", freq="daily", count=5, until=None)
+    assert count == 5
+
+
+def test_resolve_recurrence_count_derives_from_until():
+    start = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    until = (start + timedelta(days=3)).date()
+    count = resolve_recurrence_count(start, timezone_name="UTC", freq="daily", count=None, until=until)
+    assert count == 4
+
+
+# --- schedule_meeting recurrence fields ---------------------------------------
+
+
+def test_schedule_meeting_standalone_has_null_recurrence_fields(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    meeting = schedule_meeting(db_session, user=user, title="Standalone", scheduled_at=future, duration_minutes=30)
+    assert meeting["recurrence_id"] is None
+    assert meeting["recurrence_rule"] is None
+    assert meeting["recurrence_index"] is None
+
+
+def test_schedule_meeting_persists_recurrence_fields(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    meeting = schedule_meeting(
+        db_session,
+        user=user,
+        title="Series",
+        scheduled_at=future,
+        duration_minutes=30,
+        recurrence_id="series-123",
+        recurrence_rule="WEEKLY",
+        recurrence_index=2,
+    )
+    assert meeting["recurrence_id"] == "series-123"
+    assert meeting["recurrence_rule"] == "WEEKLY"
+    assert meeting["recurrence_index"] == 2
+
+
+# --- update_meeting / cancel_meeting scope="following" -----------------------
+
+
+def _schedule_series(db_session, *, user, start, freq_rule="WEEKLY", count=3, attendee_emails=None):
+    """Schedules `count` occurrences one week apart sharing a recurrence_id,
+    mirroring what routes.meetings._schedule_recurring_meetings does."""
+    recurrence_id = "series-" + start.isoformat()
+    meetings = []
+    for index in range(count):
+        meeting = schedule_meeting(
+            db_session,
+            user=user,
+            title=f"Occurrence {index}",
+            scheduled_at=start + timedelta(weeks=index),
+            duration_minutes=30,
+            attendee_emails=attendee_emails,
+            recurrence_id=recurrence_id,
+            recurrence_rule=freq_rule,
+            recurrence_index=index,
+        )
+        meetings.append(meeting)
+    return meetings
+
+
+def test_update_meeting_scope_this_only_affects_target(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    series = _schedule_series(db_session, user=user, start=start)
+
+    update_meeting(db_session, meeting_id=series[1]["id"], title="Renamed", scope="this")
+
+    refreshed = [get_meeting(db_session, meeting_id=m["id"]) for m in series]
+    assert refreshed[0].title == "Occurrence 0"
+    assert refreshed[1].title == "Renamed"
+    assert refreshed[2].title == "Occurrence 2"
+
+
+def test_update_meeting_scope_following_affects_itself_and_future_only(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    series = _schedule_series(db_session, user=user, start=start)
+
+    result = update_meeting(db_session, meeting_id=series[1]["id"], title="Renamed", scope="following")
+
+    refreshed = [get_meeting(db_session, meeting_id=m["id"]) for m in series]
+    assert refreshed[0].title == "Occurrence 0"
+    assert refreshed[1].title == "Renamed"
+    assert refreshed[2].title == "Renamed"
+    assert {instance["meeting"]["id"] for instance in result["instances"]} == {series[1]["id"], series[2]["id"]}
+
+
+def test_update_meeting_scope_following_never_touches_past_instance_even_with_higher_index(db_session):
+    """Defends the literal rule from the spec: a past instance must never be
+    touched by scope="following", even in the (shouldn't-normally-happen)
+    case where its recurrence_index is >= the target's."""
+    user = {"db_id": "user-1", "name": "Mike"}
+    target_start = datetime.now(timezone.utc) + timedelta(days=1)
+    recurrence_id = "weird-series"
+    target = schedule_meeting(
+        db_session, user=user, title="Target", scheduled_at=target_start, duration_minutes=30,
+        recurrence_id=recurrence_id, recurrence_rule="WEEKLY", recurrence_index=2,
+    )
+    past_but_higher_index = schedule_meeting(
+        db_session, user=user, title="Past", scheduled_at=datetime.now(timezone.utc) - timedelta(days=1),
+        duration_minutes=30, recurrence_id=recurrence_id, recurrence_rule="WEEKLY", recurrence_index=5,
+    )
+
+    update_meeting(db_session, meeting_id=target["id"], title="Renamed", scope="following")
+
+    past_row = get_meeting(db_session, meeting_id=past_but_higher_index["id"])
+    assert past_row.title == "Past"
+
+
+def test_update_meeting_scope_following_shifts_scheduled_at_by_delta_not_collapse(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    series = _schedule_series(db_session, user=user, start=start)
+
+    new_time_for_second = series[1]["scheduled_at"]
+    new_time_for_second = datetime.fromisoformat(new_time_for_second) + timedelta(hours=2)
+    update_meeting(db_session, meeting_id=series[1]["id"], scheduled_at=new_time_for_second, scope="following")
+
+    def _utc(value: datetime) -> datetime:
+        # SQLite doesn't round-trip tzinfo, same caveat as meeting_service._as_utc.
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+    refreshed = [get_meeting(db_session, meeting_id=m["id"]) for m in series]
+    assert _utc(refreshed[0].scheduled_at) == datetime.fromisoformat(series[0]["scheduled_at"])
+    assert _utc(refreshed[1].scheduled_at) == new_time_for_second
+    expected_third = datetime.fromisoformat(series[2]["scheduled_at"]) + timedelta(hours=2)
+    assert _utc(refreshed[2].scheduled_at) == expected_third
+
+
+def test_update_meeting_scope_following_is_noop_for_standalone_meeting(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    meeting = schedule_meeting(db_session, user=user, title="Standalone", scheduled_at=future, duration_minutes=30)
+
+    result = update_meeting(db_session, meeting_id=meeting["id"], title="Renamed", scope="following")
+
+    assert result["meeting"]["title"] == "Renamed"
+    assert len(result["instances"]) == 1
+
+
+def test_cancel_meeting_scope_this_only_cancels_target(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    series = _schedule_series(db_session, user=user, start=start)
+
+    cancel_meeting(db_session, meeting_id=series[1]["id"], scope="this")
+
+    refreshed = [get_meeting(db_session, meeting_id=m["id"]) for m in series]
+    assert refreshed[0].status == "scheduled"
+    assert refreshed[1].status == "cancelled"
+    assert refreshed[2].status == "scheduled"
+
+
+def test_cancel_meeting_scope_following_cancels_itself_and_future_only(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    series = _schedule_series(db_session, user=user, start=start)
+
+    result = cancel_meeting(db_session, meeting_id=series[1]["id"], scope="following")
+
+    refreshed = [get_meeting(db_session, meeting_id=m["id"]) for m in series]
+    assert refreshed[0].status == "scheduled"
+    assert refreshed[1].status == "cancelled"
+    assert refreshed[2].status == "cancelled"
+    assert {instance["meeting"]["id"] for instance in result["instances"]} == {series[1]["id"], series[2]["id"]}
+
+
+def test_cancel_meeting_scope_following_never_touches_other_series(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    series_a = _schedule_series(db_session, user=user, start=start)
+    series_b = _schedule_series(db_session, user=user, start=start + timedelta(hours=5))
+
+    cancel_meeting(db_session, meeting_id=series_a[0]["id"], scope="following")
+
+    for meeting in series_b:
+        row = get_meeting(db_session, meeting_id=meeting["id"])
+        assert row.status == "scheduled"
+
+
+def test_cancel_meeting_scope_following_is_noop_for_standalone_meeting(db_session):
+    user = {"db_id": "user-1", "name": "Mike"}
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    meeting = schedule_meeting(db_session, user=user, title="Standalone", scheduled_at=future, duration_minutes=30)
+
+    result = cancel_meeting(db_session, meeting_id=meeting["id"], scope="following")
+
+    assert result["meeting"]["status"] == "cancelled"
+    assert len(result["instances"]) == 1
+
+
+# --- schemas.py recurrence validation -----------------------------------------
+
+
+def test_recurrence_spec_rejects_both_until_and_count():
+    from pydantic import ValidationError
+
+    from app.schemas import RecurrenceSpec
+
+    with pytest.raises(ValidationError):
+        RecurrenceSpec(freq="weekly", until=date(2026, 12, 31), count=5)
+
+
+def test_recurrence_spec_rejects_neither_until_nor_count():
+    from pydantic import ValidationError
+
+    from app.schemas import RecurrenceSpec
+
+    with pytest.raises(ValidationError):
+        RecurrenceSpec(freq="weekly")
+
+
+def test_recurrence_spec_accepts_count_only():
+    from app.schemas import RecurrenceSpec
+
+    spec = RecurrenceSpec(freq="weekly", count=10)
+    assert spec.count == 10
+
+
+def test_recurrence_spec_accepts_until_only():
+    from app.schemas import RecurrenceSpec
+
+    spec = RecurrenceSpec(freq="weekly", until=date(2026, 12, 31))
+    assert spec.until == date(2026, 12, 31)
+
+
+def test_recurrence_spec_rejects_count_over_52():
+    from pydantic import ValidationError
+
+    from app.schemas import RecurrenceSpec
+
+    with pytest.raises(ValidationError):
+        RecurrenceSpec(freq="daily", count=53)
+
+
+def test_meeting_schedule_request_rejects_until_implying_too_many_occurrences():
+    from pydantic import ValidationError
+
+    from app.schemas import MeetingScheduleRequest
+
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    with pytest.raises(ValidationError):
+        MeetingScheduleRequest(
+            scheduled_at=start,
+            timezone="UTC",
+            recurrence={"freq": "daily", "until": (start + timedelta(days=200)).date()},
+        )
+
+
+def test_meeting_schedule_request_accepts_until_at_the_cap():
+    from app.schemas import MeetingScheduleRequest
+
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    until = (start + timedelta(weeks=MAX_RECURRENCE_OCCURRENCES - 1)).date()
+    request = MeetingScheduleRequest(
+        scheduled_at=start,
+        timezone="UTC",
+        recurrence={"freq": "weekly", "until": until},
+    )
+    assert request.recurrence.until == until
+
+
+def test_meeting_schedule_request_accepts_recurring_payload_with_count():
+    from app.schemas import MeetingScheduleRequest
+
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    request = MeetingScheduleRequest(
+        scheduled_at=start,
+        timezone="UTC",
+        recurrence={"freq": "monthly", "count": 6},
+    )
+    assert request.recurrence.freq == "monthly"
+    assert request.recurrence.count == 6
+
+
+def test_meeting_schedule_request_defaults_recurrence_to_none():
+    from app.schemas import MeetingScheduleRequest
+
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    request = MeetingScheduleRequest(scheduled_at=start)
+    assert request.recurrence is None
+
+
+def test_meeting_update_request_defaults_scope_to_this():
+    from app.schemas import MeetingUpdateRequest
+
+    request = MeetingUpdateRequest()
+    assert request.scope == "this"

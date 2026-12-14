@@ -11,7 +11,9 @@ import {
   updateMeeting,
   type Meeting,
   type MeetingListFilters,
+  type MeetingScope,
 } from "../api/client";
+import { MeetingRecurrenceScopeModal } from "../components/MeetingRecurrenceScopeModal";
 import { MeetingScheduleModal, type MeetingScheduleFormValues } from "../components/MeetingScheduleModal";
 import { useAuth } from "../hooks/useAuth";
 import { meetingTimeLines } from "../utils/meetingTime";
@@ -59,6 +61,11 @@ export function MeetingsPage() {
 
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
+  const [editingScope, setEditingScope] = useState<MeetingScope>("this");
+  // Set whenever the user acts on a meeting that's part of a recurring
+  // series (meeting.recurrence_id != null) - shows the "this" vs "this and
+  // following" choice before proceeding with the edit/cancel.
+  const [scopeAction, setScopeAction] = useState<{ type: "edit" | "cancel"; meeting: Meeting } | null>(null);
 
   const [activeTab, setActiveTab] = useState<MeetingTab>("recent");
 
@@ -227,15 +234,20 @@ export function MeetingsPage() {
 
   async function handleCreateSchedule(values: MeetingScheduleFormValues) {
     const result = await scheduleMeeting(values);
-    if (result.outlook_invited && result.mailbox_org_invited) {
-      setNotice(`${t("meetings.scheduledWithOutlook")} ${t("meetings.scheduledWithMailboxOrg")}`);
-    } else if (result.outlook_invited) {
-      setNotice(t("meetings.scheduledWithOutlook"));
-    } else if (result.mailbox_org_invited) {
-      setNotice(t("meetings.scheduledWithMailboxOrg"));
-    } else {
-      setNotice(t("meetings.scheduled"));
+    const notices: string[] = [];
+    if (result.meetings && result.meetings.length > 1) {
+      notices.push(t("meetings.recurrenceSeriesCreated", { count: result.meetings.length }));
     }
+    if (result.outlook_invited && result.mailbox_org_invited) {
+      notices.push(t("meetings.scheduledWithOutlook"), t("meetings.scheduledWithMailboxOrg"));
+    } else if (result.outlook_invited) {
+      notices.push(t("meetings.scheduledWithOutlook"));
+    } else if (result.mailbox_org_invited) {
+      notices.push(t("meetings.scheduledWithMailboxOrg"));
+    } else {
+      notices.push(t("meetings.scheduled"));
+    }
+    setNotice(notices.join(" "));
     setError("");
     setShowScheduleModal(false);
     await reloadAllLists();
@@ -243,24 +255,62 @@ export function MeetingsPage() {
 
   async function handleUpdateSchedule(values: MeetingScheduleFormValues) {
     if (!editingMeeting) return;
-    await updateMeeting(editingMeeting.id, values);
+    await updateMeeting(editingMeeting.id, { ...values, scope: editingScope });
     setNotice(t("meetings.scheduled"));
     setError("");
     setEditingMeeting(null);
+    setEditingScope("this");
     await reloadAllLists();
   }
 
-  async function handleCancel(meeting: Meeting) {
-    if (!window.confirm(t("meetings.cancelConfirm"))) return;
+  async function handleCancel(meeting: Meeting, scope: MeetingScope = "this") {
+    if (!meeting.recurrence_id && !window.confirm(t("meetings.cancelConfirm"))) return;
     setError("");
     setNotice("");
     try {
-      await cancelMeeting(meeting.id);
+      await cancelMeeting(meeting.id, scope);
       setNotice(t("meetings.cancelSuccess"));
       await reloadAllLists();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("meetings.cancelFailed"));
     }
+  }
+
+  function requestEdit(meeting: Meeting) {
+    if (meeting.recurrence_id) {
+      setScopeAction({ type: "edit", meeting });
+    } else {
+      setEditingMeeting(meeting);
+    }
+  }
+
+  function requestCancel(meeting: Meeting) {
+    if (meeting.recurrence_id) {
+      setScopeAction({ type: "cancel", meeting });
+    } else {
+      void handleCancel(meeting);
+    }
+  }
+
+  async function handleScopeChoice(scope: MeetingScope) {
+    if (!scopeAction) return;
+    const { type, meeting } = scopeAction;
+    setScopeAction(null);
+    if (type === "edit") {
+      setEditingScope(scope);
+      setEditingMeeting(meeting);
+    } else {
+      await handleCancel(meeting, scope);
+    }
+  }
+
+  function recurrenceBadge(meeting: Meeting) {
+    if (!meeting.recurrence_id) return null;
+    return (
+      <span className="badge recurrence-badge" title={t("meetings.recurrenceBadgeHint")}>
+        {t("meetings.recurrenceBadge")}
+      </span>
+    );
   }
 
   function renderUpcomingItem(meeting: Meeting) {
@@ -269,7 +319,7 @@ export function MeetingsPage() {
     return (
       <li key={meeting.id} className="meeting-list-item">
         <div>
-          <strong>{meeting.title || meeting.room_name}</strong>
+          <strong>{meeting.title || meeting.room_name}</strong> {recurrenceBadge(meeting)}
           {timeLines ? (
             <div className="meeting-time-lines muted">
               <span>{timeLines.configuredLine}</span>
@@ -286,12 +336,12 @@ export function MeetingsPage() {
             {t("meetings.copyLink")}
           </button>
           {!isPast ? (
-            <button type="button" className="ghost-button" onClick={() => setEditingMeeting(meeting)}>
+            <button type="button" className="ghost-button" onClick={() => requestEdit(meeting)}>
               {t("meetings.editButton")}
             </button>
           ) : null}
           {!isPast ? (
-            <button type="button" className="ghost-button" onClick={() => void handleCancel(meeting)}>
+            <button type="button" className="ghost-button" onClick={() => requestCancel(meeting)}>
               {t("meetings.cancelButton")}
             </button>
           ) : null}
@@ -305,7 +355,7 @@ export function MeetingsPage() {
     return (
       <li key={meeting.id} className="meeting-list-item">
         <div>
-          <strong>{meeting.title || meeting.room_name}</strong>
+          <strong>{meeting.title || meeting.room_name}</strong> {recurrenceBadge(meeting)}
           {timeLines ? (
             <div className="meeting-time-lines muted">
               <span>{timeLines.configuredLine}</span>
@@ -443,7 +493,7 @@ export function MeetingsPage() {
                 {recent.map((meeting) => (
                   <li key={meeting.id} className="meeting-list-item">
                     <div>
-                      <strong>{meeting.title || meeting.room_name}</strong>
+                      <strong>{meeting.title || meeting.room_name}</strong> {recurrenceBadge(meeting)}
                       <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
                     </div>
                     <div className="row-actions">
@@ -545,7 +595,18 @@ export function MeetingsPage() {
             attendees: editingMeeting.attendees || [],
           }}
           onSubmit={handleUpdateSchedule}
-          onClose={() => setEditingMeeting(null)}
+          onClose={() => {
+            setEditingMeeting(null);
+            setEditingScope("this");
+          }}
+        />
+      ) : null}
+
+      {scopeAction ? (
+        <MeetingRecurrenceScopeModal
+          title={scopeAction.meeting.title || scopeAction.meeting.room_name}
+          onChoose={(scope) => void handleScopeChoice(scope)}
+          onClose={() => setScopeAction(null)}
         />
       ) : null}
     </section>
