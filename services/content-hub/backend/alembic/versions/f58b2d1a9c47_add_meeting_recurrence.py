@@ -1,7 +1,7 @@
 """add meeting recurrence columns
 
 Revision ID: f58b2d1a9c47
-Revises: e3a7c9d4f218
+Revises: f1b4a7c8d3e2
 Create Date: 2026-12-14 00:00:00.000000
 
 """
@@ -14,7 +14,11 @@ import sqlalchemy as sa
 
 
 revision: str = 'f58b2d1a9c47'
-down_revision: Union[str, None] = 'e3a7c9d4f218'
+# Rebased onto f1b4a7c8d3e2 (the IMAP SMTP-fields migration, merged from
+# main concurrently with this branch) rather than their shared parent
+# e3a7c9d4f218 - both originally branched off the same revision, which
+# alembic rejects as "multiple heads" once both land on main.
+down_revision: Union[str, None] = 'f1b4a7c8d3e2'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
