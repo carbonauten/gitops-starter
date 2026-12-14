@@ -7,6 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -32,11 +33,62 @@ OLD_APP_HOST = "app.carbonauten.com"
 NEW_APP_ORIGIN = "https://app.elphen.ag"
 
 
+def _run_meeting_reminder_job() -> None:
+    """Sync entry point for the APScheduler job below. BackgroundScheduler
+    runs a job in a plain worker thread (no asyncio event loop of its own),
+    so this opens its own non-request DB session - same _SessionLocal()
+    pattern the asyncio background loops above use - and drives the async
+    send_meeting_reminder via asyncio.run() once per meeting, so a
+    slow/hung Graph or SMTP call for one meeting can't stop the others from
+    at least being attempted this tick."""
+    from .database import _SessionLocal
+    from .meeting_service import find_meetings_needing_reminder, send_meeting_reminder
+
+    if _SessionLocal is None:
+        return
+    settings = get_settings()
+    db = _SessionLocal()
+    try:
+        meetings = find_meetings_needing_reminder(db, window_minutes=settings.meeting_reminder_window_minutes)
+        for meeting in meetings:
+            try:
+                asyncio.run(send_meeting_reminder(db, meeting=meeting))
+            except Exception:  # noqa: BLE001
+                logger.exception("Meeting reminder failed for meeting %s", meeting.id)
+    except Exception:  # noqa: BLE001
+        logger.exception("Meeting reminder job failed")
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     init_database(settings.effective_database_url)
     ensure_upload_dir(settings.upload_dir)
+
+    # Thread-based (not asyncio-based) scheduler for the meeting-reminder
+    # job: unlike the asyncio.sleep loops below, send_meeting_reminder needs
+    # to make blocking SMTP calls (mailbox.org) alongside async Graph calls
+    # (Outlook), so a dedicated worker thread is a cleaner fit than wiring
+    # that into the main event loop. Created fresh per app instance (not a
+    # module-level singleton) so repeated create_app() calls - e.g. one per
+    # pytest `client` fixture - each get their own scheduler rather than
+    # erroring on a second start() of an already-running one. The app is
+    # only ever run as a single uvicorn worker (see deploy/start.sh), so
+    # there's no multi-worker duplication concern to guard against here.
+    meeting_reminder_scheduler = BackgroundScheduler()
+    if settings.meeting_reminders_enabled:
+        meeting_reminder_scheduler.add_job(
+            _run_meeting_reminder_job,
+            "interval",
+            minutes=max(1, int(settings.meeting_reminder_interval_minutes or 2)),
+            id="meeting_reminders",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+        meeting_reminder_scheduler.start()
 
     async def scheduled_publish_loop():
         from .database import _SessionLocal
@@ -110,6 +162,8 @@ async def lifespan(app: FastAPI):
             await reminder_task
         with contextlib.suppress(asyncio.CancelledError):
             await reputation_task
+        if meeting_reminder_scheduler.running:
+            meeting_reminder_scheduler.shutdown(wait=False)
 
 
 def create_app() -> FastAPI:

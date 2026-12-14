@@ -20,6 +20,11 @@ def test_env(monkeypatch, tmp_path):
     monkeypatch.setenv("AZURE_CLIENT_ID", "")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
     monkeypatch.setenv("REPUTATION_CRAWL_ENABLED", "false")
+    # Avoid starting a real APScheduler background thread for every test that
+    # spins up the app via the `client` fixture - find_meetings_needing_reminder
+    # / send_meeting_reminder are exercised directly in
+    # tests/test_meeting_reminders.py instead, see meeting_reminders_enabled.
+    monkeypatch.setenv("MEETING_REMINDERS_ENABLED", "false")
 
     from app.config import get_settings
     from app.shop_bot_protection import reset_rate_limits_for_tests

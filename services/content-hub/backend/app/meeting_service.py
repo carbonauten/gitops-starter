@@ -12,9 +12,16 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from .database import Meeting, MeetingAttendee
+from .database import Meeting, MeetingAttendee, UserAccount
 
 logger = logging.getLogger(__name__)
+
+# Default lookahead window for find_meetings_needing_reminder, and default
+# fallback name used in a reminder email's "from" line when neither the
+# Meeting row nor the organizer's UserAccount has one - see
+# send_meeting_reminder below.
+DEFAULT_REMINDER_WINDOW_MINUTES = 15
+DEFAULT_ORGANIZER_NAME = "Organizer"
 
 # meet.jit.si is Jitsi's free, public instance: no server-side auth needed,
 # anyone with the room URL can join. Room names live in a global namespace,
@@ -712,3 +719,118 @@ def build_ics(meeting: Meeting, *, organizer_email: str, organizer_name: str) ->
         "END:VCALENDAR",
     ]
     return ("\r\n".join(lines) + "\r\n").encode("utf-8")
+
+
+# --- email reminders ----------------------------------------------------
+
+
+def find_meetings_needing_reminder(
+    db: Session, *, window_minutes: int = DEFAULT_REMINDER_WINDOW_MINUTES
+) -> list[Meeting]:
+    """Still-scheduled meetings starting within the next `window_minutes`
+    that haven't had a reminder attempted yet. The APScheduler job wired up
+    in main.py calls this on a short interval, then send_meeting_reminder
+    for each result.
+
+    Cancelled meetings are excluded by the status="scheduled" filter alone -
+    same column PR B's history/search already relies on. No recurrence
+    special-casing is needed either: PR C materializes every occurrence of a
+    recurring series as its own ordinary Meeting row (see
+    generate_occurrence_datetimes), so a recurring occurrence is picked up
+    exactly like a standalone meeting."""
+    now = datetime.now(timezone.utc)
+    window_end = now + timedelta(minutes=max(0, int(window_minutes or DEFAULT_REMINDER_WINDOW_MINUTES)))
+    stmt = select(Meeting).where(
+        Meeting.status == "scheduled",
+        Meeting.scheduled_at.isnot(None),
+        Meeting.scheduled_at >= now,
+        Meeting.scheduled_at <= window_end,
+        Meeting.reminder_sent_at.is_(None),
+    )
+    return list(db.scalars(stmt.order_by(Meeting.scheduled_at.asc())).all())
+
+
+def _reminder_subject(meeting: Meeting) -> str:
+    return f"Erinnerung: {meeting.title or 'Meeting'}"
+
+
+def _reminder_body_text(meeting: Meeting) -> str:
+    start = _as_utc(meeting.scheduled_at) if meeting.scheduled_at else None
+    when = start.strftime("%d.%m.%Y %H:%M UTC") if start else ""
+    return (
+        f'Das Meeting "{meeting.title or "Meeting"}" beginnt in Kürze ({when}).\n\n'
+        f"{meeting_url(meeting.room_name)}"
+    )
+
+
+async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
+    """Sends a reminder email to the organizer (`created_by`) and every
+    attendee of `meeting`. Tries the organizer's connected Outlook mail
+    first (Graph sendMail - see outlook_service.send_reminder_email);
+    if that isn't connected, or the send fails, falls back to the
+    organizer's connected mailbox.org SMTP account (see
+    mailbox_org_service.send_reminder_email) - same provider-preference
+    convention the rest of the Meetings feature already uses for calendar
+    invites. If the organizer has neither integration connected, sending is
+    skipped - that's not an error.
+
+    Always sets meeting.reminder_sent_at on the way out - sent, skipped, or
+    failed alike - in a `finally`, so an unexpected exception from an
+    integration call can't leave the meeting stuck being retried by every
+    later scheduler tick forever (find_meetings_needing_reminder filters on
+    reminder_sent_at IS NULL)."""
+    from . import outlook_service
+    from .mailbox_org_service import send_reminder_email as send_mailbox_org_reminder
+    from .user_integration_store import get_user_integration
+
+    sent = False
+    try:
+        organizer_id = meeting.created_by_id or ""
+        organizer = db.get(UserAccount, organizer_id) if organizer_id else None
+        organizer_email = (organizer.email if organizer else "") or ""
+        organizer_name = meeting.created_by_name or (organizer.name if organizer else "") or DEFAULT_ORGANIZER_NAME
+
+        recipients = sorted(
+            {attendee.email for attendee in (meeting.attendees or []) if attendee.email}
+            | ({organizer_email} if organizer_email else set())
+        )
+        if not recipients or not organizer_id:
+            return sent
+
+        subject = _reminder_subject(meeting)
+        body_text = _reminder_body_text(meeting)
+
+        outlook_row = get_user_integration(db, user_id=organizer_id, provider="outlook")
+        if outlook_row and outlook_row.mail_enabled:
+            try:
+                sent = await outlook_service.send_reminder_email(
+                    db,
+                    user_id=organizer_id,
+                    to_emails=recipients,
+                    subject=subject,
+                    body_html=body_text.replace("\n", "<br/>"),
+                )
+            except Exception:  # noqa: BLE001 - never let a Graph failure block the mailbox.org fallback
+                logger.exception("Outlook meeting reminder failed for meeting %s", meeting.id)
+                sent = False
+
+        if not sent:
+            mailbox_row = get_user_integration(db, user_id=organizer_id, provider="mailbox_org")
+            if mailbox_row and mailbox_row.mail_enabled:
+                try:
+                    sent = send_mailbox_org_reminder(
+                        db,
+                        user_id=organizer_id,
+                        organizer_name=organizer_name,
+                        to_emails=recipients,
+                        subject=subject,
+                        body_text=body_text,
+                    )
+                except Exception:  # noqa: BLE001 - still mark the meeting as handled below
+                    logger.exception("mailbox.org meeting reminder failed for meeting %s", meeting.id)
+                    sent = False
+
+        return sent
+    finally:
+        meeting.reminder_sent_at = datetime.now(timezone.utc)
+        db.commit()

@@ -159,6 +159,45 @@ def _build_invite_ics(
     return ("\r\n".join(lines) + "\r\n").encode("utf-8")
 
 
+def _send_email(
+    *,
+    username: str,
+    password: str,
+    organizer_name: str,
+    to_emails: list[str],
+    subject: str,
+    body_text: str,
+    ics: bytes | None = None,
+) -> bool:
+    """Shared SMTP send: builds the message and does the connect/login/send
+    over the organizer's own mailbox.org account. `ics` is optional so this
+    one function also covers a plain reminder email (send_reminder_email
+    below) alongside the calendar-invite callers (_send_invite_email,
+    _send_cancel_notice) that always pass one."""
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = f"{organizer_name} <{username}>"
+    message["To"] = ", ".join(to_emails)
+    message.set_content(body_text)
+    if ics is not None:
+        message.add_attachment(
+            ics,
+            maintype="text",
+            subtype="calendar",
+            filename="invite.ics",
+            params={"method": "REQUEST"},
+        )
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as client:
+            client.starttls()
+            client.login(username, password)
+            client.send_message(message)
+    except (smtplib.SMTPException, OSError) as exc:
+        logger.warning("mailbox.org email failed: %s", exc)
+        return False
+    return True
+
+
 def _send_invite_email(
     *,
     username: str,
@@ -169,27 +208,15 @@ def _send_invite_email(
     body_text: str,
     ics: bytes,
 ) -> bool:
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = f"{organizer_name} <{username}>"
-    message["To"] = ", ".join(attendee_emails)
-    message.set_content(body_text)
-    message.add_attachment(
-        ics,
-        maintype="text",
-        subtype="calendar",
-        filename="invite.ics",
-        params={"method": "REQUEST"},
+    return _send_email(
+        username=username,
+        password=password,
+        organizer_name=organizer_name,
+        to_emails=attendee_emails,
+        subject=subject,
+        body_text=body_text,
+        ics=ics,
     )
-    try:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as client:
-            client.starttls()
-            client.login(username, password)
-            client.send_message(message)
-    except (smtplib.SMTPException, OSError) as exc:
-        logger.warning("mailbox.org invite email failed: %s", exc)
-        return False
-    return True
 
 
 def send_meeting_invite(
@@ -267,6 +294,40 @@ def send_meeting_invite(
         ics=invite_ics,
     )
     return invited, uid
+
+
+def send_reminder_email(
+    db: Session,
+    *,
+    user_id: str,
+    organizer_name: str,
+    to_emails: list[str],
+    subject: str,
+    body_text: str,
+) -> bool:
+    """Sends a plain reminder email (no calendar attachment) via the
+    organizer's connected mailbox.org SMTP account - used by
+    meeting_service.send_meeting_reminder when the organizer has mailbox.org
+    connected (as a fallback when Outlook isn't, or Outlook's send failed).
+    Never blocking: returns False on any failure/no connection, same
+    convention as send_meeting_invite above."""
+    row = get_user_integration(db, user_id=user_id, provider=PROVIDER)
+    if not row or not row.mail_enabled:
+        return False
+    password = read_user_access_token(row)
+    if not password:
+        return False
+    if not to_emails:
+        return False
+
+    return _send_email(
+        username=row.account_label,
+        password=password,
+        organizer_name=organizer_name,
+        to_emails=to_emails,
+        subject=subject,
+        body_text=body_text,
+    )
 
 
 def update_meeting_invite(
