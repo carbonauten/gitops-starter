@@ -671,6 +671,10 @@ a {
   margin-bottom: 1.25rem;
 }
 
+.publish-compose {
+  grid-column: 1 / -1;
+}
+
 .publish-channel-list,
 .publish-settings-grid,
 .publish-delivery-list {
@@ -682,6 +686,35 @@ a {
   display: flex;
   align-items: flex-start;
   gap: 0.6rem;
+}
+
+.publish-channel-card {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.publish-channel-card.is-ready {
+  border-color: #abefc6;
+  background: #f6fef9;
+}
+
+.publish-channel-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.publish-channel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 .publish-delivery-item {

@@ -45,11 +45,7 @@ export function PublishPage() {
   const [notionDatabases, setNotionDatabases] = useState<IntegrationPickerItem[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [selectedArticleId, setSelectedArticleId] = useState("");
-  const [selectedChannels, setSelectedChannels] = useState<PublishChannel["channel"][]>([
-    "teams",
-    "notion",
-    "outlook",
-  ]);
+  const [selectedChannels, setSelectedChannels] = useState<PublishChannel["channel"][]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -82,6 +78,14 @@ export function PublishPage() {
       if (!selectedArticleId && nextArticles[0]) {
         setSelectedArticleId(nextArticles[0].id);
       }
+
+      const readyChannels = nextChannels
+        .filter((item) => item.configured)
+        .map((item) => item.channel);
+      setSelectedChannels((current) => {
+        const kept = current.filter((item) => readyChannels.includes(item));
+        return kept.length > 0 ? kept : readyChannels;
+      });
 
       if (isItMaster && nextIntegrationStatus) {
         if (nextIntegrationStatus.microsoft.connected) {
@@ -192,23 +196,25 @@ export function PublishPage() {
     }
   }
 
-  async function handleSettingsSave(event: React.FormEvent) {
-    event.preventDefault();
-    if (!settings) {
-      return;
-    }
+  async function persistSettings(next: PublishSettings) {
     setBusy(true);
     setError("");
     try {
       const updated = await updatePublishSettings({
-        ...settings,
-        teams_enabled: Boolean(settings.teams_team_id && settings.teams_channel_id),
-        outlook_enabled: integrationStatus?.microsoft.connected || Boolean(settings.outlook_sender_id),
-        notion_enabled: integrationStatus?.notion.connected || Boolean(settings.notion_database_id),
+        ...next,
+        teams_enabled: Boolean(next.teams_team_id && next.teams_channel_id),
+        outlook_enabled: Boolean(integrationStatus?.microsoft.connected || next.outlook_sender_id),
+        notion_enabled: Boolean(integrationStatus?.notion.connected && next.notion_database_id),
       });
       setSettings(updated);
+      const nextChannels = await fetchPublishChannels();
+      setChannels(nextChannels);
+      const readyChannels = nextChannels.filter((item) => item.configured).map((item) => item.channel);
+      setSelectedChannels((current) => {
+        const kept = current.filter((item) => readyChannels.includes(item));
+        return kept.length > 0 ? kept : readyChannels;
+      });
       setNotice(t("publish.settingsSaved"));
-      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
     } finally {
@@ -251,7 +257,7 @@ export function PublishPage() {
       {!loading ? (
         <>
           <div className="publish-grid">
-            <article className="employee-create-form">
+            <article className="employee-create-form publish-compose">
               <h2>{t("publish.articleTitle")}</h2>
               <p className="muted">{t("publish.articleHint")}</p>
               <div className="employee-create-grid">
@@ -273,187 +279,157 @@ export function PublishPage() {
               <div className="publish-channel-list">
                 {CHANNELS.map((channel) => {
                   const meta = channels.find((item) => item.channel === channel);
+                  const provider = channel === "notion" ? "notion" : "microsoft";
+                  const providerStatus = integrationStatus?.[provider];
+                  const connected = Boolean(providerStatus?.connected);
+                  const ready = Boolean(meta?.configured);
+                  const statusLabel = ready
+                    ? t("publish.channelReady")
+                    : connected
+                      ? providerStatus?.account || t("publish.channelConnected")
+                      : t("publish.notConnected");
+                  const hint = channel === "notion"
+                    ? t("publish.notionConnectHint")
+                    : channel === "teams" && connected
+                      ? t("publish.teamsTargetHint")
+                      : channel === "outlook" && connected
+                        ? t("publish.outlookReadyHint")
+                        : t("publish.microsoftConnectHint");
                   return (
-                    <label key={channel} className="publish-channel-option">
-                      <input
-                        type="checkbox"
-                        checked={selectedChannels.includes(channel)}
-                        disabled={!meta?.available}
-                        onChange={() => toggleChannel(channel)}
-                      />
-                      <span>
+                    <div
+                      key={channel}
+                      className={ready ? "publish-channel-card is-ready" : "publish-channel-card"}
+                    >
+                      <div className="publish-channel-top">
                         <strong>{t(`publish.channels.${channel}`)}</strong>
-                        <span className="muted">
-                          {" "}
-                          · {meta?.configured ? t("publish.channelReady") : t("publish.channelMock")}
+                        <span className={ready || connected ? "integration-badge integration-badge-connected" : "integration-badge"}>
+                          {statusLabel}
                         </span>
-                      </span>
-                    </label>
+                      </div>
+                      <p className="muted">{hint}</p>
+                      {ready ? (
+                        <label className="publish-channel-option">
+                          <input
+                            type="checkbox"
+                            checked={selectedChannels.includes(channel)}
+                            onChange={() => toggleChannel(channel)}
+                          />
+                          <span>{t("publish.includeChannel")}</span>
+                        </label>
+                      ) : null}
+                      {isItMaster && !connected ? (
+                        providerStatus?.oauth_available ? (
+                          <a className="primary-button integration-connect-button" href={integrationConnectUrl(provider)}>
+                            {provider === "notion" ? t("publish.connectNotion") : t("publish.connectMicrosoft")}
+                          </a>
+                        ) : (
+                          <p className="muted">
+                            {provider === "notion" ? t("publish.notionEnvMissing") : t("publish.microsoftEnvMissing")}
+                          </p>
+                        )
+                      ) : null}
+                      {!isItMaster && !ready ? <p className="muted">{t("publish.adminConnectHint")}</p> : null}
+                      {isItMaster && connected && channel === "teams" && settings ? (
+                        <div className="publish-settings-grid">
+                          <select
+                            className="admin-select"
+                            value={selectedTeamId}
+                            onChange={(event) => void handleTeamChange(event.target.value)}
+                          >
+                            <option value="">{t("publish.selectTeam")}</option>
+                            {teams.map((team) => (
+                              <option key={team.id} value={team.id}>
+                                {team.name}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            className="admin-select"
+                            value={settings.teams_channel_id}
+                            onChange={(event) =>
+                              void persistSettings({
+                                ...settings,
+                                teams_team_id: selectedTeamId,
+                                teams_channel_id: event.target.value,
+                              })
+                            }
+                          >
+                            <option value="">{t("publish.selectChannel")}</option>
+                            {teamChannels.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="ghost-button"
+                            disabled={busy}
+                            onClick={() => void handleDisconnect("microsoft")}
+                          >
+                            {t("publish.disconnect")}
+                          </button>
+                        </div>
+                      ) : null}
+                      {isItMaster && connected && channel === "notion" && settings ? (
+                        <div className="publish-settings-grid">
+                          <select
+                            className="admin-select"
+                            value={settings.notion_database_id}
+                            onChange={(event) =>
+                              void persistSettings({
+                                ...settings,
+                                notion_database_id: event.target.value,
+                              })
+                            }
+                          >
+                            <option value="">{t("publish.selectDatabase")}</option>
+                            {notionDatabases.map((database) => (
+                              <option key={database.id} value={database.id}>
+                                {database.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="ghost-button"
+                            disabled={busy}
+                            onClick={() => void handleDisconnect("notion")}
+                          >
+                            {t("publish.disconnect")}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
 
-              <button
-                type="button"
-                className="primary-button"
-                disabled={busy || !selectedArticleId || selectedChannels.length === 0}
-                onClick={() => void handlePublish()}
-              >
-                {t("publish.submit")}
-              </button>
-            </article>
+              {channels.every((item) => !item.configured) ? (
+                <p className="muted">{t("publish.needConnection")}</p>
+              ) : null}
 
-            {isItMaster ? (
-              <form className="employee-create-form" onSubmit={(event) => void handleSettingsSave(event)}>
-                <h2>{t("publish.settingsTitle")}</h2>
-                <p className="muted">{t("publish.settingsHintOAuth")}</p>
-
-                <div className="integration-connect-block">
-                  <div className="integration-connect-header">
-                    <strong>{t("publish.microsoftBlockTitle")}</strong>
-                    {integrationStatus?.microsoft.connected ? (
-                      <span className="integration-badge integration-badge-connected">
-                        {integrationStatus.microsoft.account || t("publish.connected")}
-                      </span>
-                    ) : (
-                      <span className="integration-badge">{t("publish.notConnected")}</span>
-                    )}
-                  </div>
-                  <p className="muted">{t("publish.microsoftBlockHint")}</p>
-                  {integrationStatus?.microsoft.oauth_available ? (
-                    integrationStatus.microsoft.connected ? (
-                      <button
-                        type="button"
-                        className="ghost-button"
-                        disabled={busy}
-                        onClick={() => void handleDisconnect("microsoft")}
-                      >
-                        {t("publish.disconnect")}
-                      </button>
-                    ) : (
-                      <a className="primary-button integration-connect-button" href={integrationConnectUrl("microsoft")}>
-                        {t("publish.connectMicrosoft")}
-                      </a>
-                    )
-                  ) : (
-                    <p className="muted">{t("publish.microsoftEnvMissing")}</p>
-                  )}
-
-                  {integrationStatus?.microsoft.connected && settings ? (
-                    <div className="publish-settings-grid">
-                      <label className="access-toggle">
-                        <input type="checkbox" checked={settings.outlook_enabled} readOnly />
-                        <span>{t("publish.channels.outlook")}</span>
-                      </label>
-                      <p className="muted">{t("publish.outlookAutoConfigured")}</p>
-                      <label className="access-toggle">
-                        <input
-                          type="checkbox"
-                          checked={settings.teams_enabled}
-                          onChange={(event) =>
-                            setSettings({ ...settings, teams_enabled: event.target.checked })
-                          }
-                        />
-                        <span>{t("publish.channels.teams")}</span>
-                      </label>
-                      <select
-                        className="admin-select"
-                        value={selectedTeamId}
-                        onChange={(event) => void handleTeamChange(event.target.value)}
-                      >
-                        <option value="">{t("publish.selectTeam")}</option>
-                        {teams.map((team) => (
-                          <option key={team.id} value={team.id}>
-                            {team.name}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        className="admin-select"
-                        value={settings.teams_channel_id}
-                        onChange={(event) =>
-                          setSettings({ ...settings, teams_channel_id: event.target.value })
-                        }
-                      >
-                        <option value="">{t("publish.selectChannel")}</option>
-                        {teamChannels.map((channel) => (
-                          <option key={channel.id} value={channel.id}>
-                            {channel.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="integration-connect-block">
-                  <div className="integration-connect-header">
-                    <strong>{t("publish.notionBlockTitle")}</strong>
-                    {integrationStatus?.notion.connected ? (
-                      <span className="integration-badge integration-badge-connected">
-                        {integrationStatus.notion.account || t("publish.connected")}
-                      </span>
-                    ) : (
-                      <span className="integration-badge">{t("publish.notConnected")}</span>
-                    )}
-                  </div>
-                  <p className="muted">{t("publish.notionBlockHint")}</p>
-                  {integrationStatus?.notion.oauth_available ? (
-                    integrationStatus.notion.connected ? (
-                      <button
-                        type="button"
-                        className="ghost-button"
-                        disabled={busy}
-                        onClick={() => void handleDisconnect("notion")}
-                      >
-                        {t("publish.disconnect")}
-                      </button>
-                    ) : (
-                      <a className="primary-button integration-connect-button" href={integrationConnectUrl("notion")}>
-                        {t("publish.connectNotion")}
-                      </a>
-                    )
-                  ) : (
-                    <p className="muted">{t("publish.notionEnvMissing")}</p>
-                  )}
-
-                  {integrationStatus?.notion.connected && settings ? (
-                    <div className="publish-settings-grid">
-                      <select
-                        className="admin-select"
-                        value={settings.notion_database_id}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            notion_database_id: event.target.value,
-                            notion_enabled: Boolean(event.target.value),
-                          })
-                        }
-                      >
-                        <option value="">{t("publish.selectDatabase")}</option>
-                        {notionDatabases.map((database) => (
-                          <option key={database.id} value={database.id}>
-                            {database.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : null}
-                </div>
-
-                <button type="submit" className="ghost-button" disabled={busy || !settings}>
-                  {t("publish.saveSettings")}
-                </button>
+              <div className="publish-channel-actions">
                 <button
                   type="button"
-                  className="ghost-button"
-                  disabled={busy}
-                  onClick={() => void handleCertificateReminders()}
+                  className="primary-button"
+                  disabled={busy || !selectedArticleId || selectedChannels.length === 0}
+                  onClick={() => void handlePublish()}
                 >
-                  {t("publish.runReminders")}
+                  {t("publish.submit")}
                 </button>
-              </form>
-            ) : null}
+                {isItMaster ? (
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={busy}
+                    onClick={() => void handleCertificateReminders()}
+                  >
+                    {t("publish.runReminders")}
+                  </button>
+                ) : null}
+              </div>
+            </article>
           </div>
 
           <div className="admin-table-wrap">
