@@ -105,6 +105,31 @@ def test_entra_config_save_enables_outlook_oauth(it_auth_client):
     assert "prompt=select_account" in location
 
 
+def test_stored_entra_enables_publish_microsoft_connect(it_auth_client):
+    status_before = it_auth_client.get("/api/integrations/status")
+    assert status_before.status_code == 200
+    assert status_before.json()["microsoft"]["oauth_available"] is False
+
+    it_auth_client.put(
+        "/api/integrations/entra/config",
+        json={
+            "tenant_id": "tenant-aaa",
+            "client_id": "client-bbb",
+            "client_secret": "secret-ccc",
+        },
+    )
+
+    status_after = it_auth_client.get("/api/integrations/status")
+    assert status_after.json()["microsoft"]["oauth_available"] is True
+
+    connect = it_auth_client.get("/api/integrations/microsoft/connect", follow_redirects=False)
+    assert connect.status_code == 302
+    location = connect.headers["location"]
+    assert "login.microsoftonline.com/tenant-aaa" in location
+    assert "client_id=client-bbb" in location
+    assert "ChannelMessage.Send" in location
+
+
 def test_entra_config_forbidden_for_editor(auth_client):
     response = auth_client.put(
         "/api/integrations/entra/config",

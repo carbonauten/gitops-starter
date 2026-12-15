@@ -233,6 +233,8 @@
     "channelConnected": "已连接",
     "notionConnectHint": "点击一次即可登录 Notion，然后选择数据库。",
     "microsoftConnectHint": "点击一次即可登录 Microsoft，之后 Outlook 即可使用。",
+    "microsoftSetupHint": "先保存一次 Microsoft 应用，然后一次点击即可连接 Teams 和 Outlook。",
+    "microsoftSetupPerms": "Teams 还需授权：Team.ReadBasic.All、Channel.ReadBasic.All、ChannelMessage.Send。",
     "teamsTargetHint": "选择团队和频道后，Teams 即可使用。",
     "outlookReadyHint": "Outlook 使用已连接的 Microsoft 账户。",
     "adminConnectHint": "管理员通过一次点击连接此渠道。",

@@ -69,12 +69,12 @@ def integration_status_route(
 
 
 @router.get("/microsoft/connect")
-async def microsoft_connect(request: Request) -> RedirectResponse:
+async def microsoft_connect(request: Request, db: Session = Depends(get_db)) -> RedirectResponse:
     state = new_oauth_state()
     session = get_session(request) or {}
     session["integration_oauth_state"] = state
     session["integration_provider"] = "microsoft"
-    response = RedirectResponse(url=microsoft_authorize_url(state), status_code=302)
+    response = RedirectResponse(url=microsoft_authorize_url(state, db), status_code=302)
     set_session(response, session)
     return response
 

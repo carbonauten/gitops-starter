@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
+from .entra_config_service import resolve_entra_credentials
 from .integration_store import (
     delete_integration,
     get_integration,
@@ -39,21 +40,26 @@ def notion_redirect_uri(settings: Settings | None = None) -> str:
     return f"{origin.rstrip('/')}/api/integrations/notion/callback"
 
 
-def microsoft_authorize_url(state: str, settings: Settings | None = None) -> str:
+def microsoft_authorize_url(
+    state: str,
+    db: Session | None = None,
+    settings: Settings | None = None,
+) -> str:
     settings = settings or get_settings()
-    if not settings.entra_configured:
+    creds = resolve_entra_credentials(db)
+    if not creds.configured:
         raise HTTPException(status_code=400, detail="microsoft_auth_unavailable")
     params = {
-        "client_id": settings.azure_client_id,
+        "client_id": creds.client_id,
         "response_type": "code",
         "redirect_uri": microsoft_redirect_uri(settings),
         "response_mode": "query",
         "scope": MICROSOFT_PUBLISH_SCOPES,
         "state": state,
-        "prompt": "consent",
+        "prompt": "select_account",
     }
     return (
-        f"https://login.microsoftonline.com/{settings.azure_tenant_id}/oauth2/v2.0/authorize?"
+        f"https://login.microsoftonline.com/{creds.tenant_id}/oauth2/v2.0/authorize?"
         f"{urlencode(params)}"
     )
 
@@ -72,11 +78,14 @@ def notion_authorize_url(state: str, settings: Settings | None = None) -> str:
     return f"https://api.notion.com/v1/oauth/authorize?{urlencode(params)}"
 
 
-async def _exchange_microsoft_code(code: str, settings: Settings) -> dict[str, Any]:
-    token_url = f"https://login.microsoftonline.com/{settings.azure_tenant_id}/oauth2/v2.0/token"
+async def _exchange_microsoft_code(code: str, settings: Settings, db: Session | None = None) -> dict[str, Any]:
+    creds = resolve_entra_credentials(db)
+    if not creds.configured:
+        raise HTTPException(status_code=400, detail="microsoft_auth_unavailable")
+    token_url = f"https://login.microsoftonline.com/{creds.tenant_id}/oauth2/v2.0/token"
     data = {
-        "client_id": settings.azure_client_id,
-        "client_secret": settings.azure_client_secret,
+        "client_id": creds.client_id,
+        "client_secret": creds.client_secret,
         "grant_type": "authorization_code",
         "code": code,
         "redirect_uri": microsoft_redirect_uri(settings),
@@ -131,7 +140,7 @@ async def complete_microsoft_connection(
     connected_by: dict,
 ) -> dict[str, Any]:
     settings = get_settings()
-    payload = await _exchange_microsoft_code(code, settings)
+    payload = await _exchange_microsoft_code(code, settings, db)
     access_token = payload.get("access_token", "")
     if not access_token:
         raise HTTPException(status_code=502, detail="integration_token_failed")
@@ -211,11 +220,13 @@ async def refresh_microsoft_access_token(db: Session) -> str:
     if not refresh_token:
         return access_token
 
-    settings = get_settings()
-    token_url = f"https://login.microsoftonline.com/{settings.azure_tenant_id}/oauth2/v2.0/token"
+    creds = resolve_entra_credentials(db)
+    if not creds.configured:
+        raise HTTPException(status_code=400, detail="microsoft_auth_unavailable")
+    token_url = f"https://login.microsoftonline.com/{creds.tenant_id}/oauth2/v2.0/token"
     data = {
-        "client_id": settings.azure_client_id,
-        "client_secret": settings.azure_client_secret,
+        "client_id": creds.client_id,
+        "client_secret": creds.client_secret,
         "grant_type": "refresh_token",
         "refresh_token": refresh_token,
         "scope": MICROSOFT_PUBLISH_SCOPES,
@@ -355,7 +366,7 @@ def integrations_overview(db: Session) -> dict[str, Any]:
     return {
         "microsoft": {
             **integration_status(db, "microsoft"),
-            "oauth_available": settings.entra_configured,
+            "oauth_available": resolve_entra_credentials(db).configured,
         },
         "notion": {
             **integration_status(db, "notion"),

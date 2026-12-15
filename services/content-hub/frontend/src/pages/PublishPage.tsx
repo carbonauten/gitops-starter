@@ -5,7 +5,9 @@ import { useTranslation } from "react-i18next";
 import {
   disconnectIntegration,
   fetchArticles,
+  fetchEntraConfigStatus,
   fetchIntegrationStatus,
+  saveEntraConfig,
   fetchMicrosoftChannels,
   fetchMicrosoftTeams,
   fetchNotionDatabases,
@@ -50,6 +52,10 @@ export function PublishPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [entraTenantId, setEntraTenantId] = useState("");
+  const [entraClientId, setEntraClientId] = useState("");
+  const [entraClientSecret, setEntraClientSecret] = useState("");
+  const [entraHasSecret, setEntraHasSecret] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -73,6 +79,16 @@ export function PublishPage() {
         ]);
         setSettings(nextSettings);
         setIntegrationStatus(nextIntegrationStatus);
+        if (nextIntegrationStatus && !nextIntegrationStatus.microsoft.oauth_available) {
+          try {
+            const entra = await fetchEntraConfigStatus();
+            setEntraTenantId(entra.tenant_id || "");
+            setEntraClientId(entra.client_id || "");
+            setEntraHasSecret(Boolean(entra.has_client_secret));
+          } catch {
+            setEntraHasSecret(false);
+          }
+        }
       }
 
       if (!selectedArticleId && nextArticles[0]) {
@@ -222,6 +238,28 @@ export function PublishPage() {
     }
   }
 
+  async function handleSaveMicrosoftApp(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await saveEntraConfig({
+        tenant_id: entraTenantId.trim(),
+        client_id: entraClientId.trim(),
+        client_secret: entraClientSecret,
+      });
+      setEntraClientSecret("");
+      setEntraHasSecret(true);
+      setIntegrationStatus(await fetchIntegrationStatus());
+      setNotice(t("mail.entraSaved"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDisconnect(provider: "microsoft" | "notion") {
     setBusy(true);
     setError("");
@@ -276,6 +314,47 @@ export function PublishPage() {
               </div>
 
               <h3>{t("publish.channelsTitle")}</h3>
+              {isItMaster && integrationStatus && !integrationStatus.microsoft.oauth_available ? (
+                <form className="publish-channel-card entra-setup-form" onSubmit={(event) => void handleSaveMicrosoftApp(event)}>
+                  <strong>{t("publish.microsoftBlockTitle")}</strong>
+                  <p className="muted">{t("publish.microsoftSetupHint")}</p>
+                  <p className="muted">{t("publish.microsoftSetupPerms")}</p>
+                  <label>
+                    {t("mail.entraTenant")}
+                    <input
+                      value={entraTenantId}
+                      onChange={(event) => setEntraTenantId(event.target.value)}
+                      placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                      required
+                      autoComplete="off"
+                    />
+                  </label>
+                  <label>
+                    {t("mail.entraClientId")}
+                    <input
+                      value={entraClientId}
+                      onChange={(event) => setEntraClientId(event.target.value)}
+                      placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                      required
+                      autoComplete="off"
+                    />
+                  </label>
+                  <label>
+                    {t("mail.entraClientSecret")}
+                    <input
+                      type="password"
+                      value={entraClientSecret}
+                      onChange={(event) => setEntraClientSecret(event.target.value)}
+                      placeholder={entraHasSecret ? t("mail.entraSecretKeep") : ""}
+                      required={!entraHasSecret}
+                      autoComplete="new-password"
+                    />
+                  </label>
+                  <button type="submit" className="primary-button" disabled={busy}>
+                    {t("mail.entraSave")}
+                  </button>
+                </form>
+              ) : null}
               <div className="publish-channel-list">
                 {CHANNELS.map((channel) => {
                   const meta = channels.find((item) => item.channel === channel);
@@ -288,13 +367,16 @@ export function PublishPage() {
                     : connected
                       ? providerStatus?.account || t("publish.channelConnected")
                       : t("publish.notConnected");
+                  const microsoftReady = Boolean(integrationStatus?.microsoft.oauth_available);
                   const hint = channel === "notion"
                     ? t("publish.notionConnectHint")
                     : channel === "teams" && connected
                       ? t("publish.teamsTargetHint")
                       : channel === "outlook" && connected
                         ? t("publish.outlookReadyHint")
-                        : t("publish.microsoftConnectHint");
+                        : microsoftReady
+                          ? t("publish.microsoftConnectHint")
+                          : t("publish.microsoftSetupHint");
                   return (
                     <div
                       key={channel}
@@ -317,16 +399,13 @@ export function PublishPage() {
                           <span>{t("publish.includeChannel")}</span>
                         </label>
                       ) : null}
-                      {isItMaster && !connected ? (
-                        providerStatus?.oauth_available ? (
-                          <a className="primary-button integration-connect-button" href={integrationConnectUrl(provider)}>
-                            {provider === "notion" ? t("publish.connectNotion") : t("publish.connectMicrosoft")}
-                          </a>
-                        ) : (
-                          <p className="muted">
-                            {provider === "notion" ? t("publish.notionEnvMissing") : t("publish.microsoftEnvMissing")}
-                          </p>
-                        )
+                      {isItMaster && !connected && providerStatus?.oauth_available ? (
+                        <a className="primary-button integration-connect-button" href={integrationConnectUrl(provider)}>
+                          {provider === "notion" ? t("publish.connectNotion") : t("publish.connectMicrosoft")}
+                        </a>
+                      ) : null}
+                      {isItMaster && !connected && provider === "notion" && !providerStatus?.oauth_available ? (
+                        <p className="muted">{t("publish.notionEnvMissing")}</p>
                       ) : null}
                       {!isItMaster && !ready ? <p className="muted">{t("publish.adminConnectHint")}</p> : null}
                       {isItMaster && connected && channel === "teams" && settings ? (

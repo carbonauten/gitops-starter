@@ -233,6 +233,8 @@
     "channelConnected": "Connected",
     "notionConnectHint": "One click opens Notion sign-in. Then choose the database.",
     "microsoftConnectHint": "One click opens Microsoft sign-in. Outlook is ready after that.",
+    "microsoftSetupHint": "Save the Microsoft app once. Then one click connects Teams and Outlook.",
+    "microsoftSetupPerms": "For Teams also grant: Team.ReadBasic.All, Channel.ReadBasic.All, ChannelMessage.Send.",
     "teamsTargetHint": "Choose a team and channel, then Teams is ready.",
     "outlookReadyHint": "Outlook uses the connected Microsoft account.",
     "adminConnectHint": "An administrator connects this channel with one click.",

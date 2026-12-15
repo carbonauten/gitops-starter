@@ -233,6 +233,8 @@
     "channelConnected": "Verbunden",
     "notionConnectHint": "Ein Klick öffnet die Notion-Anmeldung. Danach wählen Sie die Datenbank.",
     "microsoftConnectHint": "Ein Klick öffnet die Microsoft-Anmeldung. Outlook ist danach bereit.",
+    "microsoftSetupHint": "Einmal die Microsoft-App speichern. Danach verbindet ein Klick Teams und Outlook.",
+    "microsoftSetupPerms": "Für Teams zusätzlich: Team.ReadBasic.All, Channel.ReadBasic.All, ChannelMessage.Send.",
     "teamsTargetHint": "Team und Kanal wählen, dann ist Teams bereit.",
     "outlookReadyHint": "Outlook nutzt das verbundene Microsoft-Konto.",
     "adminConnectHint": "Ein Administrator verbindet diesen Kanal mit einem Klick.",
