@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from .config import get_settings
 from .database import ensure_upload_dir, init_database
 from .i18n import parse_accept_language, translate
-from .routes import ai, analytics, articles, audit, auth, certificates, dashboard, departments, discount_codes, documenso, files, health, imap_mail, integrations, libreoffice, m365, mail_server, mailbox_org, meetings, monitor, orders, products, publish, reputation, search, shop, shop_auth, shop_customers, shop_returns, strato_automation, sync, user, versions, wopi, workflow, wordpress, wordpress_sites
+from .routes import ai, analytics, articles, audit, auth, certificates, dashboard, departments, discount_codes, documenso, files, fleet_devices, health, imap_mail, integrations, libreoffice, m365, mail_server, mailbox_org, meetings, monitor, orders, products, publish, reputation, search, shop, shop_auth, shop_customers, shop_returns, strato_automation, sync, user, versions, wopi, workflow, wordpress, wordpress_sites
 from .static_assets import media_type_for, resolve_asset_path, resolve_root_file
 
 logger = logging.getLogger(__name__)
@@ -247,6 +247,7 @@ def create_app() -> FastAPI:
     app.include_router(reputation.router)
     app.include_router(m365.router)
     app.include_router(mail_server.router)
+    app.include_router(fleet_devices.router)
     app.include_router(mailbox_org.router)
     app.include_router(meetings.router)
     app.include_router(wopi.router)

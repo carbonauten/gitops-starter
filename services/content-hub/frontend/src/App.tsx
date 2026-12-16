@@ -19,6 +19,7 @@ import { WorkflowPage } from "./pages/WorkflowPage";
 import { M365AdminPage } from "./pages/M365AdminPage";
 import { MailServerPage } from "./pages/MailServerPage";
 import { ImapMailPage } from "./pages/ImapMailPage";
+import { DeviceManagementPage } from "./pages/DeviceManagementPage";
 import { UsersAdminPage } from "./pages/UsersAdminPage";
 import { SearchPage } from "./pages/SearchPage";
 import { PublishCalendarPage } from "./pages/PublishCalendarPage";
@@ -336,6 +337,14 @@ export default function App() {
         element={
           <MasterRoute>
             <ImapMailPage />
+          </MasterRoute>
+        }
+      />
+      <Route
+        path="/device-management"
+        element={
+          <MasterRoute>
+            <DeviceManagementPage />
           </MasterRoute>
         }
       />

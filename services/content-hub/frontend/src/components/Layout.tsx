@@ -153,6 +153,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
         { to: "/m365", label: t("nav.m365"), icon: "☁" },
         { to: "/mail-server", label: t("nav.mailServer"), icon: "✉" },
         { to: "/imap-mail", label: t("nav.imapMail"), icon: "▧" },
+        { to: "/device-management", label: t("nav.deviceManagement"), icon: "▥" },
         { to: "/audit", label: t("nav.audit"), icon: "≡" },
       ]
     : [];

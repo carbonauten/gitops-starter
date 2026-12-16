@@ -28,6 +28,7 @@
     "m365": "M365-Verwaltung",
     "mailServer": "Mail-Server (Mailcow)",
     "imapMail": "Postfächer (Strato)",
+    "deviceManagement": "Geräteverwaltung",
     "wordpress": "WordPress (Strato)",
     "openMenu": "Menü öffnen",
     "closeMenu": "Menü schließen",
@@ -837,6 +838,33 @@
       "action": "Aktion",
       "entity": "Ressource",
       "details": "Details"
+    }
+  },
+  "deviceManagement": {
+    "title": "Geräteverwaltung",
+    "subtitle": "Mitarbeitergeräte, verwaltet über Fleet MDM",
+    "empty": "Keine Geräte gefunden.",
+    "notConfigured": "Die Geräteverwaltung (Fleet) ist noch nicht konfiguriert.",
+    "columns": {
+      "name": "Gerät",
+      "owner": "Besitzer",
+      "platform": "Plattform",
+      "osVersion": "Betriebssystemversion",
+      "enrollment": "MDM-Registrierung",
+      "lastCheckIn": "Letzte Anmeldung",
+      "compliance": "Compliance"
+    },
+    "status": {
+      "online": "Online",
+      "offline": "Offline",
+      "new": "Neu",
+      "mia": "Vermisst",
+      "missing": "Vermisst",
+      "unknown": "Unbekannt"
+    },
+    "compliance": {
+      "ok": "OK",
+      "issues": "{{count}} Problem(e)"
     }
   },
   "analytics": {

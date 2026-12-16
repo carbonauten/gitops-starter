@@ -28,6 +28,7 @@
     "m365": "M365 管理",
     "mailServer": "邮件服务器（Mailcow）",
     "imapMail": "邮箱（Strato）",
+    "deviceManagement": "设备管理",
     "wordpress": "WordPress（Strato）",
     "openMenu": "打开菜单",
     "closeMenu": "关闭菜单",
@@ -837,6 +838,33 @@
       "action": "操作",
       "entity": "资源",
       "details": "详情"
+    }
+  },
+  "deviceManagement": {
+    "title": "设备管理",
+    "subtitle": "由 Fleet MDM 管理的员工设备",
+    "empty": "未找到设备。",
+    "notConfigured": "设备管理（Fleet）尚未配置。",
+    "columns": {
+      "name": "设备",
+      "owner": "所有者",
+      "platform": "平台",
+      "osVersion": "操作系统版本",
+      "enrollment": "MDM 注册状态",
+      "lastCheckIn": "最后签到时间",
+      "compliance": "合规性"
+    },
+    "status": {
+      "online": "在线",
+      "offline": "离线",
+      "new": "新设备",
+      "mia": "失联",
+      "missing": "失联",
+      "unknown": "未知"
+    },
+    "compliance": {
+      "ok": "正常",
+      "issues": "{{count}} 个问题"
     }
   },
   "analytics": {

@@ -3547,3 +3547,68 @@ export async function setWordPressSitePluginStatus(
   );
   return body.plugin;
 }
+
+// Fleet MDM device management (read-only) - see backend app/fleet_service.py.
+export type FleetDevice = {
+  id: number;
+  name: string;
+  hostname: string;
+  owner: string | null;
+  platform: string;
+  platform_label: string;
+  os_name: string;
+  os_version: string;
+  status: string;
+  enrollment_status: string;
+  seen_time: string | null;
+  last_restarted_at: string | null;
+  failing_policies_count: number;
+};
+
+export type FleetDeviceDetail = FleetDevice & {
+  hardware_serial: string;
+  hardware_model: string;
+  hardware_vendor: string;
+  uuid: string;
+  last_enrolled_at: string | null;
+};
+
+// Carries the backend's machine-readable `code` (e.g. "fleet_not_configured")
+// alongside the translated message, the same way StratoAutomationApiError
+// does above - the UI needs the code to tell "not configured" apart from a
+// generic failure without string-matching a localized message.
+export class FleetApiRequestError extends Error {
+  code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function _fleetFetch<T>(path: string): Promise<T> {
+  const response = await fetch(path, { credentials: "include" });
+  if (!response.ok) {
+    let message = "Request failed";
+    let code = "error";
+    try {
+      const payload = (await response.json()) as ApiError;
+      message = payload.error ?? message;
+      code = payload.code ?? code;
+    } catch {
+      // Body wasn't JSON (or was empty) - fall back to the defaults above.
+    }
+    throw new FleetApiRequestError(message, code);
+  }
+  return (await response.json()) as T;
+}
+
+export async function fetchFleetDevices(): Promise<FleetDevice[]> {
+  const payload = await _fleetFetch<{ devices: FleetDevice[] }>("/api/fleet-devices");
+  return payload.devices;
+}
+
+export async function fetchFleetDevice(deviceId: number): Promise<FleetDeviceDetail> {
+  const payload = await _fleetFetch<{ device: FleetDeviceDetail }>(`/api/fleet-devices/${deviceId}`);
+  return payload.device;
+}
