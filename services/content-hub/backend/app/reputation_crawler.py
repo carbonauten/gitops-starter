@@ -99,15 +99,20 @@ DEFAULT_QUERIES = (
     "carbonauten GmbH",
     "carbonauten Kritik OR Betrug OR Skandal",
     "FuckCo2 carbonauten",
+    "elphen.ag",
+    "elphen.ag Kritik OR Betrug OR Skandal",
 )
 # Posts first: Google News indexes LinkedIn posts better than DuckDuckGo from datacenter IPs.
 LINKEDIN_QUERIES = (
     'site:linkedin.com/posts "carbonauten"',
     'site:linkedin.com/posts "carbonauten GmbH"',
     'site:linkedin.com/posts "FuckCo2"',
+    'site:linkedin.com/posts "elphen.ag"',
     'site:linkedin.com "carbonauten GmbH"',
     'site:linkedin.com "carbonauten"',
+    'site:linkedin.com "elphen.ag"',
     'site:linkedin.com/company/carbonauten',
+    'site:linkedin.com/company/elphen',
     'site:linkedin.com/pulse "carbonauten"',
 )
 CHINA_QUERIES = (
@@ -244,7 +249,13 @@ def default_queries(settings: Settings | None = None) -> list[str]:
 
 def is_company_host(url: str) -> bool:
     host = source_host(url)
-    return host == "carbonauten.com" or host.endswith(".carbonauten.com") or host in {"fuckco2.shop", "fuckco2.com"}
+    return (
+        host == "carbonauten.com"
+        or host.endswith(".carbonauten.com")
+        or host in {"fuckco2.shop", "fuckco2.com"}
+        or host == "elphen.ag"
+        or host.endswith(".elphen.ag")
+    )
 
 
 def is_on_brand(text: str, url: str = "", *, settings: Settings | None = None) -> bool:

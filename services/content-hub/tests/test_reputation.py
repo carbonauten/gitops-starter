@@ -14,6 +14,7 @@ from app.reputation_crawler import (
     detect_channel,
     extract_article_text,
     is_china_coverage,
+    is_company_host,
     is_on_brand,
     mention_sentiment_text,
     news_editions_for,
@@ -467,6 +468,16 @@ def test_default_queries_include_linkedin():
     assert len(queries) <= 20
 
 
+def test_default_queries_include_elphen_ag():
+    queries = default_queries()
+    assert "elphen.ag" in queries
+    assert "elphen.ag Kritik OR Betrug OR Skandal" in queries
+    assert 'site:linkedin.com/posts "elphen.ag"' in queries
+    assert 'site:linkedin.com "elphen.ag"' in queries
+    assert "site:linkedin.com/company/elphen" in queries
+    assert len(queries) <= 20
+
+
 def test_is_on_brand_matches_brand_in_linkedin_url():
     assert is_on_brand(
         "A shared update",
@@ -476,6 +487,17 @@ def test_is_on_brand_matches_brand_in_linkedin_url():
         "A shared update",
         "https://www.linkedin.com/posts/someone_unrelated-activity-123",
     )
+
+
+def test_is_company_host_matches_elphen_ag():
+    assert is_company_host("https://elphen.ag/about")
+    assert is_company_host("https://app.elphen.ag/dashboard")
+    assert not is_company_host("https://notelphen.ag/about")
+
+
+def test_is_on_brand_matches_elphen_ag_host():
+    assert is_on_brand("Unrelated text", "https://elphen.ag/press")
+    assert is_on_brand("elphen.ag launches new feature")
 
 
 def test_resolve_google_news_url_via_batchexecute():
