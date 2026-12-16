@@ -843,6 +843,7 @@
   "deviceManagement": {
     "title": "Geräteverwaltung",
     "subtitle": "Mitarbeitergeräte, verwaltet über Fleet MDM",
+    "openFleet": "Fleet öffnen",
     "empty": "Keine Geräte gefunden.",
     "notConfigured": "Die Geräteverwaltung (Fleet) ist noch nicht konfiguriert.",
     "columns": {
