@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     # Self-hosted signal-cli-rest-api sidecar (see services/signal-cli-rest-api).
     signal_cli_rest_api_url: str = ""
 
+    # Fleet MDM (fleetdm.com, open source), already deployed on Railway and
+    # managing macOS/iOS/Windows/Android devices - see services/fleet (Phases
+    # 1-2 of the Fleet MDM initiative). This service only reads from Fleet's
+    # REST API (core/free edition, no license needed) for the read-only
+    # "Geräteverwaltung" admin page - see fleet_service.py.
+    fleet_api_url: str = ""
+    fleet_api_token: str = ""
+
     # Self-hosted Collabora Online (see services/collabora-code) - gives
     # platform-stored Office documents real live editing via the WOPI
     # protocol (LibreOffice in the browser), instead of Microsoft's read-only viewer.
@@ -333,6 +341,10 @@ class Settings(BaseSettings):
     @property
     def sync_configured(self) -> bool:
         return bool(self.sync_peer_url.strip() and self.sync_api_key.strip())
+
+    @property
+    def fleet_configured(self) -> bool:
+        return bool(self.fleet_api_url.strip() and self.fleet_api_token.strip())
 
     @property
     def gpt_configured(self) -> bool:

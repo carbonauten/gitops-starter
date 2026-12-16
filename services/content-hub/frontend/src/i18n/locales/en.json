@@ -28,6 +28,7 @@
     "m365": "M365 admin",
     "mailServer": "Mail server (Mailcow)",
     "imapMail": "Mailboxes (Strato)",
+    "deviceManagement": "Device management",
     "wordpress": "WordPress (Strato)",
     "openMenu": "Open menu",
     "closeMenu": "Close menu",
@@ -837,6 +838,33 @@
       "action": "Action",
       "entity": "Resource",
       "details": "Details"
+    }
+  },
+  "deviceManagement": {
+    "title": "Device management",
+    "subtitle": "Employee devices managed by Fleet MDM",
+    "empty": "No devices found.",
+    "notConfigured": "Device management (Fleet) is not configured yet.",
+    "columns": {
+      "name": "Device",
+      "owner": "Owner",
+      "platform": "Platform",
+      "osVersion": "OS version",
+      "enrollment": "MDM enrollment",
+      "lastCheckIn": "Last check-in",
+      "compliance": "Compliance"
+    },
+    "status": {
+      "online": "Online",
+      "offline": "Offline",
+      "new": "New",
+      "mia": "Missing",
+      "missing": "Missing",
+      "unknown": "Unknown"
+    },
+    "compliance": {
+      "ok": "OK",
+      "issues": "{{count}} issue(s)"
     }
   },
   "analytics": {
