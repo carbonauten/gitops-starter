@@ -843,6 +843,7 @@
   "deviceManagement": {
     "title": "设备管理",
     "subtitle": "由 Fleet MDM 管理的员工设备",
+    "openFleet": "打开 Fleet",
     "empty": "未找到设备。",
     "notConfigured": "设备管理（Fleet）尚未配置。",
     "columns": {

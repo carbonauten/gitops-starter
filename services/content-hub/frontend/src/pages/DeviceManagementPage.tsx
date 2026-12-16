@@ -47,9 +47,16 @@ export function DeviceManagementPage() {
 
   return (
     <section className="page">
-      <header className="page-header">
-        <h1>{t("deviceManagement.title")}</h1>
-        <p className="muted">{t("deviceManagement.subtitle")}</p>
+      <header className="page-header row-header">
+        <div>
+          <h1>{t("deviceManagement.title")}</h1>
+          <p className="muted">{t("deviceManagement.subtitle")}</p>
+        </div>
+        <div className="header-actions">
+          <a href="https://devices.elphen.ag" className="ghost-button link-button" target="_blank" rel="noreferrer">
+            {t("deviceManagement.openFleet")}
+          </a>
+        </div>
       </header>
 
       {notConfigured ? <p className="warning-text">{t("deviceManagement.notConfigured")}</p> : null}
