@@ -900,7 +900,19 @@
     "renewalsPending": "Renewals pending",
     "channelDetail": "{{sent}} ok · {{failed}} failed · {{pending}} pending",
     "authorArticles": "{{count}} articles",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "website": {
+      "title": "Website visits",
+      "subtitle": "Cookie-less and anonymous: no IP address or personal data is stored.",
+      "views": "Page views",
+      "visitors": "Visitors (daily unique)",
+      "trend": "Page views per day",
+      "topPages": "Top pages",
+      "referrers": "Traffic sources",
+      "direct": "Direct / unknown",
+      "languages": "Languages",
+      "unknown": "Unknown"
+    }
   },
   "products": {
     "title": "Shop products",

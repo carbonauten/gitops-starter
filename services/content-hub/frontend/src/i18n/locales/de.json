@@ -900,7 +900,19 @@
     "renewalsPending": "Erneuerungen offen",
     "channelDetail": "{{sent}} ok · {{failed}} Fehler · {{pending}} wartend",
     "authorArticles": "{{count}} Artikel",
-    "untitled": "Ohne Titel"
+    "untitled": "Ohne Titel",
+    "website": {
+      "title": "Website-Besuche",
+      "subtitle": "Cookie-los und anonym: Es werden keine IP-Adressen oder personenbezogenen Daten gespeichert.",
+      "views": "Seitenaufrufe",
+      "visitors": "Besucher (täglich eindeutig)",
+      "trend": "Seitenaufrufe pro Tag",
+      "topPages": "Top-Seiten",
+      "referrers": "Herkunft",
+      "direct": "Direkt / unbekannt",
+      "languages": "Sprachen",
+      "unknown": "Unbekannt"
+    }
   },
   "products": {
     "title": "Shop-Produkte",

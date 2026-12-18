@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-import { fetchAnalyticsOverview, type AnalyticsOverview } from "../api/client";
+import { fetchAnalyticsOverview, fetchWebsiteAnalytics, type AnalyticsOverview, type WebsiteAnalytics } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 
@@ -58,6 +58,103 @@ function BarList({
         </li>
       ))}
     </ul>
+  );
+}
+
+function WebsiteSection({ days }: { days: number }) {
+  const { t } = useTranslation();
+  const [data, setData] = useState<WebsiteAnalytics | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const payload = await fetchWebsiteAnalytics(days);
+        if (!cancelled) {
+          setData(payload);
+        }
+      } catch {
+        if (!cancelled) {
+          setData(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [days]);
+
+  if (!data) {
+    return null;
+  }
+  const spark = data.by_day.slice(-30);
+  const peak = Math.max(1, ...spark.map((day) => day.views));
+
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h2>{t("analytics.website.title")}</h2>
+          <p className="muted">{t("analytics.website.subtitle")}</p>
+        </div>
+      </header>
+      <div className="card-grid">
+        <article className="stat-card">
+          <p className="stat-value">{data.views}</p>
+          <p className="stat-label">{t("analytics.website.views")}</p>
+        </article>
+        <article className="stat-card">
+          <p className="stat-value">{data.visitors}</p>
+          <p className="stat-label">{t("analytics.website.visitors")}</p>
+        </article>
+      </div>
+      <div className="home-grid analytics-grid">
+        <section className="home-panel analytics-span-2">
+          <div className="home-panel-head">
+            <h2>{t("analytics.website.trend")}</h2>
+            <span className="muted">{t("analytics.last30DaysChart")}</span>
+          </div>
+          {data.views === 0 ? (
+            <p className="muted">{t("analytics.noData")}</p>
+          ) : (
+            <div className="analytics-spark" role="img" aria-label={t("analytics.website.trend")}>
+              {spark.map((day) => (
+                <div key={day.date} className="analytics-spark-col" title={`${day.date}: ${day.views}`}>
+                  <div
+                    className="analytics-spark-bar"
+                    style={{ height: `${Math.max(4, Math.round((day.views / peak) * 100))}%` }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+        <section className="home-panel">
+          <div className="home-panel-head">
+            <h2>{t("analytics.website.topPages")}</h2>
+          </div>
+          <BarList items={data.top_pages} labelFor={(key) => key} />
+        </section>
+        <section className="home-panel">
+          <div className="home-panel-head">
+            <h2>{t("analytics.website.referrers")}</h2>
+          </div>
+          <BarList
+            items={data.top_referrers}
+            labelFor={(key) => (key === "direct" ? t("analytics.website.direct") : key)}
+          />
+        </section>
+        <section className="home-panel">
+          <div className="home-panel-head">
+            <h2>{t("analytics.website.languages")}</h2>
+          </div>
+          <BarList
+            items={data.by_lang}
+            labelFor={(key) => (key === "unknown" ? t("analytics.website.unknown") : key.toUpperCase())}
+          />
+        </section>
+      </div>
+    </>
   );
 }
 
@@ -319,6 +416,7 @@ export function AnalyticsPage() {
               )}
             </section>
           </div>
+          <WebsiteSection days={days} />
         </>
       ) : null}
     </section>
