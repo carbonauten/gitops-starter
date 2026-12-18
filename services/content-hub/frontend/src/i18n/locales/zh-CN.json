@@ -900,7 +900,19 @@
     "renewalsPending": "待续期",
     "channelDetail": "{{sent}} 成功 · {{failed}} 失败 · {{pending}} 等待",
     "authorArticles": "{{count}} 篇文章",
-    "untitled": "无标题"
+    "untitled": "无标题",
+    "website": {
+      "title": "网站访问",
+      "subtitle": "无 Cookie 且匿名：不存储 IP 地址或个人数据。",
+      "views": "页面浏览量",
+      "visitors": "访客（每日去重）",
+      "trend": "每日页面浏览量",
+      "topPages": "热门页面",
+      "referrers": "流量来源",
+      "direct": "直接访问 / 未知",
+      "languages": "语言",
+      "unknown": "未知"
+    }
   },
   "products": {
     "title": "商店产品",

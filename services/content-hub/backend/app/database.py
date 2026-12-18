@@ -506,6 +506,27 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class WebsitePageView(Base):
+    """One cookie-less page view reported by a public website (e.g. elphen.ag).
+
+    Deliberately stores no IP address, user agent or cookie id. ``visitor_hash`` is
+    sha256(daily-rotating salt + ip + user agent): it lets us count unique visitors
+    within one day but cannot be linked across days or reversed to a person.
+    """
+
+    __tablename__ = "website_page_views"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    site: Mapped[str] = mapped_column(String(100), index=True)
+    path: Mapped[str] = mapped_column(String(500))
+    lang: Mapped[str] = mapped_column(String(10), default="")
+    referrer_host: Mapped[str] = mapped_column(String(200), default="")
+    visitor_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True
+    )
+
+
 class ContentEmbedding(Base):
     """Cached text embedding for one article/file/certificate, used for semantic search.
 

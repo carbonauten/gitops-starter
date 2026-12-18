@@ -836,6 +836,23 @@ export async function fetchAnalyticsOverview(days = 90): Promise<AnalyticsOvervi
   return payload.overview;
 }
 
+export type WebsiteAnalytics = {
+  range_days: number;
+  sites: string[];
+  views: number;
+  visitors: number;
+  by_day: Array<{ date: string; views: number; visitors: number }>;
+  top_pages: Array<{ key: string; count: number }>;
+  by_lang: Array<{ key: string; count: number }>;
+  top_referrers: Array<{ key: string; count: number }>;
+};
+
+export async function fetchWebsiteAnalytics(days = 30): Promise<WebsiteAnalytics> {
+  const params = new URLSearchParams({ days: String(days) });
+  const payload = await request<{ website: WebsiteAnalytics }>(`/api/analytics/website?${params}`);
+  return payload.website;
+}
+
 export async function fetchDashboardHome(): Promise<DashboardHome> {
   const payload = await request<{ home: DashboardHome }>("/api/dashboard/home");
   return payload.home;

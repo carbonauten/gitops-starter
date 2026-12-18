@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     session_secret: str = "dev-only-change-in-production"
     session_max_age: int = 60 * 60 * 24 * 7
 
+    # Cookie-less website analytics: origins allowed to report page views to
+    # POST /api/analytics/pageview (comma-separated), plus retention in days.
+    website_analytics_origins: str = "https://elphen.ag,https://www.elphen.ag"
+    website_analytics_retention_days: int = 400
+
     # Public elphen marketing homepage (unauthenticated "/", "/impressum",
     # "/datenschutz") - defaults OFF. Its own copy is still draft/unreviewed
     # content per its original PR description ("must not be publicly linked
