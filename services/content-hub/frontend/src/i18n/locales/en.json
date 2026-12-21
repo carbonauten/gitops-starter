@@ -1128,7 +1128,8 @@
     "no": "No",
     "close": "Close",
     "cancel": "Cancel",
-    "timeout": "The request took too long. Please try again."
+    "timeout": "The request took too long. Please try again.",
+    "today": "Today"
   },
   "pwa": {
     "installTitle": "Install app",

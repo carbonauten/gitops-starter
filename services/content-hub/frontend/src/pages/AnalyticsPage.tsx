@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { fetchAnalyticsOverview, fetchWebsiteAnalytics, type AnalyticsOverview, type WebsiteAnalytics } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
+import { SparkChart } from "../components/SparkChart";
 
 const RANGE_OPTIONS = [30, 90, 180] as const;
 
@@ -62,7 +63,7 @@ function BarList({
 }
 
 function WebsiteSection({ days }: { days: number }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [data, setData] = useState<WebsiteAnalytics | null>(null);
 
   useEffect(() => {
@@ -88,7 +89,6 @@ function WebsiteSection({ days }: { days: number }) {
     return null;
   }
   const spark = data.by_day.slice(-30);
-  const peak = Math.max(1, ...spark.map((day) => day.views));
 
   return (
     <>
@@ -117,16 +117,12 @@ function WebsiteSection({ days }: { days: number }) {
           {data.views === 0 ? (
             <p className="muted">{t("analytics.noData")}</p>
           ) : (
-            <div className="analytics-spark" role="img" aria-label={t("analytics.website.trend")}>
-              {spark.map((day) => (
-                <div key={day.date} className="analytics-spark-col" title={`${day.date}: ${day.views}`}>
-                  <div
-                    className="analytics-spark-bar"
-                    style={{ height: `${Math.max(4, Math.round((day.views / peak) * 100))}%` }}
-                  />
-                </div>
-              ))}
-            </div>
+            <SparkChart
+              points={spark.map((day) => ({ date: day.date, value: day.views }))}
+              locale={i18n.language}
+              todayLabel={t("common.today")}
+              ariaLabel={t("analytics.website.trend")}
+            />
           )}
         </section>
         <section className="home-panel">
@@ -159,7 +155,7 @@ function WebsiteSection({ days }: { days: number }) {
 }
 
 export function AnalyticsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [days, setDays] = useState<number>(90);
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -191,8 +187,6 @@ export function AnalyticsPage() {
     // Show last 30 points of the selected range for readability
     return overview.publications.by_day.slice(-30);
   }, [overview]);
-
-  const sparkPeak = maxCount(sparkDays);
 
   return (
     <section className="page">
@@ -361,16 +355,12 @@ export function AnalyticsPage() {
               {sparkDays.every((day) => day.count === 0) ? (
                 <p className="muted">{t("analytics.noData")}</p>
               ) : (
-                <div className="analytics-spark" role="img" aria-label={t("analytics.publishTrend")}>
-                  {sparkDays.map((day) => (
-                    <div key={day.date} className="analytics-spark-col" title={`${day.date}: ${day.count}`}>
-                      <div
-                        className="analytics-spark-bar"
-                        style={{ height: `${Math.max(4, Math.round((day.count / sparkPeak) * 100))}%` }}
-                      />
-                    </div>
-                  ))}
-                </div>
+                <SparkChart
+                  points={sparkDays.map((day) => ({ date: day.date, value: day.count }))}
+                  locale={i18n.language}
+                  todayLabel={t("common.today")}
+                  ariaLabel={t("analytics.publishTrend")}
+                />
               )}
             </section>
 

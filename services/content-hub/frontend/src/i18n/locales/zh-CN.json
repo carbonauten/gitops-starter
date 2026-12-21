@@ -1128,7 +1128,8 @@
     "no": "否",
     "close": "关闭",
     "cancel": "取消",
-    "timeout": "请求超时，请重试。"
+    "timeout": "请求超时，请重试。",
+    "today": "今天"
   },
   "pwa": {
     "installTitle": "安装应用",

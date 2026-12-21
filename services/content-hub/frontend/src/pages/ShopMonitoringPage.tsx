@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { fetchShopMonitoringSummary, type ShopMonitoringSummary } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
+import { SparkChart } from "../components/SparkChart";
 
 const RANGE_OPTIONS = [7, 30, 90] as const;
 
@@ -50,7 +51,6 @@ export function ShopMonitoringPage() {
   }, [days, t]);
 
   const sparkDays = useMemo(() => summary?.by_day.slice(-30) ?? [], [summary]);
-  const sparkPeak = maxCount(sparkDays);
   const pathPeak = maxCount(summary?.top_paths ?? [{ count: 1 }]);
   const ipPeak = maxCount(summary?.top_ips ?? [{ count: 1 }]);
 
@@ -109,16 +109,11 @@ export function ShopMonitoringPage() {
               {sparkDays.every((d) => d.count === 0) ? (
                 <EmptyState message={t("shopMonitoring.empty")} icon="▥" />
               ) : (
-                <div className="analytics-spark" aria-hidden="true">
-                  {sparkDays.map((day) => (
-                    <div key={day.day} className="analytics-spark-col" title={`${day.day}: ${day.count}`}>
-                      <div
-                        className="analytics-spark-bar"
-                        style={{ height: `${Math.max(4, Math.round((day.count / sparkPeak) * 100))}%` }}
-                      />
-                    </div>
-                  ))}
-                </div>
+                <SparkChart
+                  points={sparkDays.map((d) => ({ date: d.day, value: d.count }))}
+                  locale={i18n.language}
+                  todayLabel={t("common.today")}
+                />
               )}
             </section>
 

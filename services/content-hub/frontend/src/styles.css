@@ -3160,6 +3160,29 @@ a {
   opacity: 0.9;
 }
 
+.analytics-spark-labels {
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.3rem 0.15rem 0;
+}
+
+.analytics-spark-label-col {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+.analytics-spark-label {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.analytics-spark-label-today {
+  font-weight: 700;
+  color: var(--text);
+}
+
 @media (max-width: 900px) {
   .analytics-span-2 {
     grid-column: auto;
