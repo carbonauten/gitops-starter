@@ -141,6 +141,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     { to: "/publish", label: t("nav.publish"), end: true, icon: "↗" },
     { to: "/calendar", label: t("nav.calendar"), icon: "▦" },
     { to: "/analytics", label: t("nav.analytics"), icon: "▥" },
+    { to: "/website-monitoring", label: t("nav.websiteMonitoring"), icon: "▥" },
   ];
 
   if (canApprove || canApproveCertificates) {

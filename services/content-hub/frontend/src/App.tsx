@@ -39,6 +39,7 @@ import { ShopReturnsPage } from "./pages/ShopReturnsPage";
 import { ReputationPage } from "./pages/ReputationPage";
 import { WordPressPage } from "./pages/WordPressPage";
 import { WordPressSiteDetailPage } from "./pages/WordPressSiteDetailPage";
+import { WebsiteMonitoringPage } from "./pages/WebsiteMonitoringPage";
 import { MarketingHomePage } from "./pages/MarketingHomePage";
 import { LegalPage } from "./pages/LegalPage";
 import { usePermissions } from "./hooks/usePermissions";
@@ -385,6 +386,14 @@ export default function App() {
         element={
           <ProtectedRoute>
             <AnalyticsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/website-monitoring"
+        element={
+          <ProtectedRoute>
+            <WebsiteMonitoringPage />
           </ProtectedRoute>
         }
       />
