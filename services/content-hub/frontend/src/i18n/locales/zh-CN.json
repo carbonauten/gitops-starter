@@ -42,7 +42,8 @@
     "overviewSection": "概览",
     "contentSection": "内容",
     "shopSection": "商店",
-    "publishSection": "发布"
+    "publishSection": "发布",
+    "monitoringSection": "监控"
   },
   "auth": {
     "signIn": "登录",
