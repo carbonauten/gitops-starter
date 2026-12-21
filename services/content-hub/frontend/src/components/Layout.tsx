@@ -106,8 +106,8 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   }, []);
 
   const overview: NavItem[] = [
-    { to: "/search", label: t("nav.search"), icon: "⌕" },
     { to: "/", label: t("nav.dashboard"), end: true, icon: "◆" },
+    { to: "/search", label: t("nav.search"), icon: "⌕" },
   ];
 
   const content: NavItem[] = [
@@ -120,9 +120,6 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     { to: "/meetings", label: t("nav.meetings"), icon: "◉" },
     { to: "/certificates", label: t("nav.certificates"), icon: "◎", badge: expiringSoon, badgeUrgent: true },
   ];
-  if (canEdit) {
-    content.push({ to: "/reputation", label: t("nav.reputation"), icon: "⚑" });
-  }
 
   const shop: NavItem[] = canManageShop
     ? [
@@ -131,21 +128,27 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
         { to: "/orders", label: t("nav.orders"), icon: "☰" },
         { to: "/shop-returns", label: t("nav.shopReturns"), icon: "↩" },
         { to: "/shop-customers", label: t("nav.shopCustomers"), icon: "☺" },
-        ...(canManageUsers
-          ? [{ to: "/shop-monitoring", label: t("nav.shopMonitoring"), icon: "▥" } satisfies NavItem]
-          : []),
       ]
     : [];
 
   const publishing: NavItem[] = [
     { to: "/publish", label: t("nav.publish"), end: true, icon: "↗" },
     { to: "/calendar", label: t("nav.calendar"), icon: "▦" },
-    { to: "/analytics", label: t("nav.analytics"), icon: "▥" },
-    { to: "/website-monitoring", label: t("nav.websiteMonitoring"), icon: "▥" },
   ];
 
   if (canApprove || canApproveCertificates) {
     publishing.push({ to: "/workflow", label: t("nav.workflow"), icon: "✓", badge: pendingApprovals });
+  }
+
+  const monitoring: NavItem[] = [
+    { to: "/analytics", label: t("nav.analytics"), icon: "▥" },
+    { to: "/website-monitoring", label: t("nav.websiteMonitoring"), icon: "▥" },
+  ];
+  if (canEdit) {
+    monitoring.push({ to: "/reputation", label: t("nav.reputation"), icon: "⚑" });
+  }
+  if (canManageShop && canManageUsers) {
+    monitoring.push({ to: "/shop-monitoring", label: t("nav.shopMonitoring"), icon: "▥" });
   }
 
   const admin: NavItem[] = canManageUsers
@@ -182,6 +185,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
 
         <div className="nav-section-label">{t("nav.publishSection")}</div>
         <NavItems items={publishing} onNavigate={onNavigate} />
+
+        <div className="nav-section-label">{t("nav.monitoringSection")}</div>
+        <NavItems items={monitoring} onNavigate={onNavigate} />
 
         {admin.length > 0 ? (
           <>

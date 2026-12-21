@@ -42,7 +42,8 @@
     "overviewSection": "Übersicht",
     "contentSection": "Inhalte",
     "shopSection": "Shop",
-    "publishSection": "Veröffentlichen"
+    "publishSection": "Veröffentlichen",
+    "monitoringSection": "Monitoring"
   },
   "auth": {
     "signIn": "Anmelden",
