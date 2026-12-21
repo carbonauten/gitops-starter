@@ -21,6 +21,7 @@
     "publish": "Publish",
     "calendar": "Calendar",
     "analytics": "Analytics",
+    "websiteMonitoring": "Website monitoring",
     "workflow": "Approvals",
     "audit": "Audit log",
     "adminSection": "Administration",
@@ -1216,6 +1217,24 @@
     "colPath": "Page",
     "colIp": "IP",
     "colReferrer": "Referrer",
+    "empty": "No page views recorded yet."
+  },
+  "websiteMonitoring": {
+    "title": "Website monitoring",
+    "subtitle": "Page views and traffic on elphen.ag.",
+    "rangeLabel": "Range",
+    "rangeDays": "{{days}} days",
+    "viewsToday": "Views today",
+    "views7d": "Views (7 days)",
+    "viewsPeriod": "Views in range",
+    "uniquePeriod": "Unique visitors",
+    "trafficTitle": "Traffic",
+    "trafficSubtitle": "Page views per day",
+    "topPages": "Top pages",
+    "referrers": "Referrers",
+    "languages": "Languages",
+    "direct": "Direct",
+    "unknown": "Unknown",
     "empty": "No page views recorded yet."
   },
   "shopReturns": {

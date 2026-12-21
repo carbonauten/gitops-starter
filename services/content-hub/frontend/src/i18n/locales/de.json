@@ -21,6 +21,7 @@
     "publish": "Veröffentlichen",
     "calendar": "Kalender",
     "analytics": "Analytics",
+    "websiteMonitoring": "Website-Monitoring",
     "workflow": "Freigaben",
     "audit": "Audit-Log",
     "adminSection": "Administration",
@@ -1216,6 +1217,24 @@
     "colPath": "Seite",
     "colIp": "IP",
     "colReferrer": "Referrer",
+    "empty": "Noch keine Seitenaufrufe erfasst."
+  },
+  "websiteMonitoring": {
+    "title": "Website-Monitoring",
+    "subtitle": "Seitenaufrufe und Traffic auf elphen.ag.",
+    "rangeLabel": "Zeitraum",
+    "rangeDays": "{{days}} Tage",
+    "viewsToday": "Aufrufe heute",
+    "views7d": "Aufrufe (7 Tage)",
+    "viewsPeriod": "Aufrufe im Zeitraum",
+    "uniquePeriod": "Unique Visitors",
+    "trafficTitle": "Traffic",
+    "trafficSubtitle": "Seitenaufrufe pro Tag",
+    "topPages": "Top-Seiten",
+    "referrers": "Referrer",
+    "languages": "Sprachen",
+    "direct": "Direkt",
+    "unknown": "Unbekannt",
     "empty": "Noch keine Seitenaufrufe erfasst."
   },
   "shopReturns": {
