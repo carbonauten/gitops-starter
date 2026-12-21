@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { fetchWebsiteAnalytics, type WebsiteAnalytics } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
+import { SparkChart } from "../components/SparkChart";
 
 const RANGE_OPTIONS = [7, 30, 90] as const;
 
@@ -12,7 +13,7 @@ function maxCount(items: Array<{ count: number }>): number {
 }
 
 export function WebsiteMonitoringPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [days, setDays] = useState<number>(30);
   const [data, setData] = useState<WebsiteAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,7 +42,6 @@ export function WebsiteMonitoringPage() {
   }, [days, t]);
 
   const sparkDays = useMemo(() => data?.by_day.slice(-30) ?? [], [data]);
-  const sparkPeak = Math.max(1, ...sparkDays.map((d) => d.views));
   const last7 = useMemo(() => data?.by_day.slice(-7) ?? [], [data]);
   const viewsToday = data && data.by_day.length > 0 ? data.by_day[data.by_day.length - 1].views : 0;
   const views7d = last7.reduce((sum, d) => sum + d.views, 0);
@@ -104,16 +104,11 @@ export function WebsiteMonitoringPage() {
               {sparkDays.every((d) => d.views === 0) ? (
                 <EmptyState message={t("websiteMonitoring.empty")} icon="▥" />
               ) : (
-                <div className="analytics-spark" aria-hidden="true">
-                  {sparkDays.map((day) => (
-                    <div key={day.date} className="analytics-spark-col" title={`${day.date}: ${day.views}`}>
-                      <div
-                        className="analytics-spark-bar"
-                        style={{ height: `${Math.max(4, Math.round((day.views / sparkPeak) * 100))}%` }}
-                      />
-                    </div>
-                  ))}
-                </div>
+                <SparkChart
+                  points={sparkDays.map((d) => ({ date: d.date, value: d.views }))}
+                  locale={i18n.language}
+                  todayLabel={t("common.today")}
+                />
               )}
             </section>
 

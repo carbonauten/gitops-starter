@@ -1129,7 +1129,8 @@
     "no": "Nein",
     "close": "Schließen",
     "cancel": "Abbrechen",
-    "timeout": "Die Anfrage hat zu lange gedauert. Bitte erneut versuchen."
+    "timeout": "Die Anfrage hat zu lange gedauert. Bitte erneut versuchen.",
+    "today": "Heute"
   },
   "pwa": {
     "installTitle": "App installieren",
