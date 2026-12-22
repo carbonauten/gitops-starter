@@ -61,6 +61,27 @@ class FileAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class FileVersion(Base):
+    """A past snapshot of a FileAsset's content, taken right before each
+    WOPI (Collabora) save overwrites it - see wopi_service.put_file(). The
+    snapshot bytes are always stored inline here regardless of the live
+    file's own storage backend (disk/OSS/db), so restoring or downloading
+    an old version never depends on the live file's current storage_path."""
+
+    __tablename__ = "file_versions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    file_id: Mapped[str] = mapped_column(String(36), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    original_name: Mapped[str] = mapped_column(String(500), default="")
+    content_type: Mapped[str] = mapped_column(String(200), default="application/octet-stream")
+    changed_by_id: Mapped[str] = mapped_column(String(100), default="")
+    changed_by_name: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class DocumentSignature(Base):
     __tablename__ = "document_signatures"
 

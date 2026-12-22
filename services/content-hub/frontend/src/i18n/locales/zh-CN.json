@@ -224,6 +224,18 @@
     "signEmbedBlocked": "无法嵌入签署界面。请在新标签页中打开签署流程。",
     "signOpenExternal": "在新标签页中打开"
   },
+  "fileVersions": {
+    "title": "版本历史",
+    "history": "历史版本",
+    "empty": "暂无已保存的版本。",
+    "versionNumber": "版本 {{number}}",
+    "download": "下载",
+    "restore": "恢复",
+    "confirmRestore": "恢复到版本 {{number}}？当前状态将先保存为新版本。",
+    "restored": "已恢复到版本 {{number}}。",
+    "restoredHint": "文件已恢复到较早的版本。",
+    "unknownUser": "未知"
+  },
   "publish": {
     "title": "发布",
     "subtitle": "将内容发送到 Teams、Notion 和 Outlook",

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.orm import Session
 
+from ..audit_service import log_audit
 from ..config import get_settings
 from ..database import FileAsset, get_db
 from ..dependencies import get_current_user, require_editor, require_it_master
@@ -22,6 +23,7 @@ from ..file_folder_service import (
     get_folder,
     resolve_upload_folder,
 )
+from ..file_version_service import get_file_version_content, list_file_versions, restore_file_version
 from ..graph_files_service import browse_onedrive, browse_sharepoint
 from ..office_embed_service import create_office_session, parse_preview_token
 from ..outlook_service import outlook_status
@@ -576,6 +578,69 @@ def download_file(
         media_type=file_asset.content_type,
         filename=file_asset.original_name,
     )
+
+
+def _read_current_content(file_asset: FileAsset) -> bytes:
+    if file_asset.storage_path == "db://postgres":
+        return file_asset.content or b""
+    return read_upload(file_asset.storage_path)
+
+
+@router.get("/{file_id}/versions")
+def list_file_version_history(
+    file_id: str,
+    db: Session = Depends(get_db),
+    _user: dict = Depends(get_current_user),
+) -> dict:
+    if not db.get(FileAsset, file_id):
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"versions": list_file_versions(db, file_id=file_id)}
+
+
+@router.get("/{file_id}/versions/{version_id}/download")
+def download_file_version(
+    file_id: str,
+    version_id: str,
+    db: Session = Depends(get_db),
+    _user: dict = Depends(get_current_user),
+):
+    if not db.get(FileAsset, file_id):
+        raise HTTPException(status_code=404, detail="not_found")
+    version = get_file_version_content(db, file_id=file_id, version_id=version_id)
+    return StreamingResponse(
+        iter([version.content]),
+        media_type=version.content_type,
+        headers={"Content-Disposition": f'attachment; filename="{version.original_name}"'},
+    )
+
+
+@router.post("/{file_id}/versions/{version_id}/restore")
+def restore_file_version_route(
+    file_id: str,
+    version_id: str,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_editor),
+) -> dict:
+    file_asset = db.get(FileAsset, file_id)
+    if not file_asset:
+        raise HTTPException(status_code=404, detail="not_found")
+    result = restore_file_version(
+        db,
+        file_asset=file_asset,
+        version_id=version_id,
+        current_content=_read_current_content(file_asset),
+        changed_by_id=user.get("db_id") or user.get("id", ""),
+        changed_by_name=user.get("name", ""),
+    )
+    log_audit(
+        db,
+        entity_type="file",
+        entity_id=file_id,
+        action="restore_version",
+        actor=user,
+        details={"restored_version": result["restored_version"]},
+    )
+    return result
 
 
 @router.delete("/{file_id}", status_code=204)

@@ -22,6 +22,7 @@ import {
 } from "../api/client";
 import { DocumentSignPanel } from "../components/DocumentSignPanel";
 import { EmptyState } from "../components/EmptyState";
+import { FileVersionHistoryPanel } from "../components/FileVersionHistoryPanel";
 import { LoadingState } from "../components/LoadingState";
 import { OfficeOnlinePanel } from "../components/OfficeOnlinePanel";
 import { usePermissions } from "../hooks/usePermissions";
@@ -75,7 +76,7 @@ function fileTypeIcon(file: FileBrowseItem): string {
 
 export function FilesPage() {
   const { t } = useTranslation();
-  const { isItMaster } = usePermissions();
+  const { isItMaster, canEdit } = usePermissions();
   const [sources, setSources] = useState<FileSource[]>([]);
   const [source, setSource] = useState<FileSource["id"]>("platform");
   const [browse, setBrowse] = useState<FileBrowseResult | null>(null);
@@ -104,6 +105,7 @@ export function FilesPage() {
   const [signOpen, setSignOpen] = useState(false);
   const [signLoading, setSignLoading] = useState(false);
   const [signError, setSignError] = useState("");
+  const [versionHistoryFile, setVersionHistoryFile] = useState<FileBrowseItem | null>(null);
 
   function currentFilters(nextOffset: number) {
     return {
@@ -281,6 +283,19 @@ export function FilesPage() {
 
   function handleSignCompleted() {
     setNotice(t("files.signCompletedHint"));
+    void reload();
+  }
+
+  function openVersionHistory(file: FileBrowseItem) {
+    setVersionHistoryFile(file);
+  }
+
+  function closeVersionHistory() {
+    setVersionHistoryFile(null);
+  }
+
+  function handleVersionRestored() {
+    setNotice(t("fileVersions.restoredHint"));
     void reload();
   }
 
@@ -595,6 +610,15 @@ export function FilesPage() {
                       {source === "platform" ? (
                         <button
                           type="button"
+                          className="ghost-button"
+                          onClick={() => openVersionHistory(file)}
+                        >
+                          {t("fileVersions.history")}
+                        </button>
+                      ) : null}
+                      {source === "platform" ? (
+                        <button
+                          type="button"
                           className="ghost-button danger"
                           onClick={() => void handleDelete(file)}
                         >
@@ -637,6 +661,16 @@ export function FilesPage() {
           error={signError}
           onClose={closeSign}
           onCompleted={handleSignCompleted}
+        />
+      ) : null}
+
+      {versionHistoryFile ? (
+        <FileVersionHistoryPanel
+          fileId={versionHistoryFile.id}
+          fileName={fileTitle(versionHistoryFile)}
+          canRestore={canEdit}
+          onClose={closeVersionHistory}
+          onRestored={handleVersionRestored}
         />
       ) : null}
     </section>

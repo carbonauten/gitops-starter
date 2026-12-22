@@ -224,6 +224,18 @@
     "signEmbedBlocked": "Die eingebettete Signatur ist nicht verfügbar. Öffne den Signaturvorgang in einem neuen Tab.",
     "signOpenExternal": "In neuem Tab öffnen"
   },
+  "fileVersions": {
+    "title": "Versionsverlauf",
+    "history": "Verlauf",
+    "empty": "Noch keine gespeicherten Versionen.",
+    "versionNumber": "Version {{number}}",
+    "download": "Herunterladen",
+    "restore": "Wiederherstellen",
+    "confirmRestore": "Version {{number}} wiederherstellen? Der aktuelle Stand wird zuvor als neue Version gespeichert.",
+    "restored": "Version {{number}} wiederhergestellt.",
+    "restoredHint": "Datei wurde auf eine frühere Version zurückgesetzt.",
+    "unknownUser": "Unbekannt"
+  },
   "publish": {
     "title": "Veröffentlichen",
     "subtitle": "Inhalte an Teams, Notion und Outlook senden",

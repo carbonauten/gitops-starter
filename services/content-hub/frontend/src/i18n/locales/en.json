@@ -224,6 +224,18 @@
     "signEmbedBlocked": "Embedded signing is unavailable. Open the signing session in a new tab.",
     "signOpenExternal": "Open in new tab"
   },
+  "fileVersions": {
+    "title": "Version history",
+    "history": "History",
+    "empty": "No saved versions yet.",
+    "versionNumber": "Version {{number}}",
+    "download": "Download",
+    "restore": "Restore",
+    "confirmRestore": "Restore version {{number}}? The current state will be saved as a new version first.",
+    "restored": "Restored version {{number}}.",
+    "restoredHint": "File was reset to an earlier version.",
+    "unknownUser": "Unknown"
+  },
   "publish": {
     "title": "Publish",
     "subtitle": "Send content to Teams, Notion, and Outlook",
