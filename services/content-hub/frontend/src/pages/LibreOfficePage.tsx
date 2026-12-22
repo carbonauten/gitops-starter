@@ -30,6 +30,14 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type DocKind = "writer" | "calc" | "impress";
+
+const KIND_OPTIONS: Array<{ id: DocKind; labelKey: string }> = [
+  { id: "writer", labelKey: "libreoffice.newWriter" },
+  { id: "calc", labelKey: "libreoffice.newCalc" },
+  { id: "impress", labelKey: "libreoffice.newImpress" },
+];
+
 export function LibreOfficePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -37,8 +45,10 @@ export function LibreOfficePage() {
   const [info, setInfo] = useState<LibreOfficeInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
+  const [kind, setKind] = useState<DocKind>("writer");
+  const [template, setTemplate] = useState("blank");
   const [officeOpen, setOfficeOpen] = useState(false);
   const [officeSession, setOfficeSession] = useState<OfficeSession | null>(null);
   const [officeLoading, setOfficeLoading] = useState(false);
@@ -90,13 +100,19 @@ export function LibreOfficePage() {
     };
   }, [existingQuery, t]);
 
-  async function handleCreate(kind: "writer" | "calc" | "impress") {
+  function handleKindChange(next: DocKind) {
+    setKind(next);
+    setTemplate("blank");
+  }
+
+  async function handleCreate() {
     if (!canEdit) return;
-    setCreating(kind);
+    setCreating(true);
     setError("");
     try {
       const result = await createLibreOfficeDocument({
         kind,
+        template,
         title: title.trim() || undefined,
         open_editor: Boolean(info?.online_editing_available),
       });
@@ -111,7 +127,7 @@ export function LibreOfficePage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
     } finally {
-      setCreating(null);
+      setCreating(false);
     }
   }
 
@@ -184,9 +200,21 @@ export function LibreOfficePage() {
                   className="libreoffice-create-form"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void handleCreate("writer");
+                    void handleCreate();
                   }}
                 >
+                  <div className="view-toggle">
+                    {KIND_OPTIONS.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className={kind === option.id ? "ghost-button active" : "ghost-button"}
+                        onClick={() => handleKindChange(option.id)}
+                      >
+                        {t(option.labelKey)}
+                      </button>
+                    ))}
+                  </div>
                   <label className="form-field">
                     <span>{t("libreoffice.docTitle")}</span>
                     <input
@@ -195,30 +223,19 @@ export function LibreOfficePage() {
                       placeholder={t("libreoffice.docTitlePlaceholder")}
                     />
                   </label>
+                  <label className="form-field">
+                    <span>{t("libreoffice.templateLabel")}</span>
+                    <select value={template} onChange={(event) => setTemplate(event.target.value)}>
+                      {(info?.templates[kind] ?? ["blank"]).map((id) => (
+                        <option key={id} value={id}>
+                          {t(`libreoffice.templates.${id}`, id)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <div className="libreoffice-create-actions">
-                    <button
-                      type="button"
-                      className="primary-button"
-                      disabled={Boolean(creating)}
-                      onClick={() => void handleCreate("writer")}
-                    >
-                      {creating === "writer" ? t("common.loading") : t("libreoffice.newWriter")}
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost-button"
-                      disabled={Boolean(creating)}
-                      onClick={() => void handleCreate("calc")}
-                    >
-                      {creating === "calc" ? t("common.loading") : t("libreoffice.newCalc")}
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost-button"
-                      disabled={Boolean(creating)}
-                      onClick={() => void handleCreate("impress")}
-                    >
-                      {creating === "impress" ? t("common.loading") : t("libreoffice.newImpress")}
+                    <button type="submit" className="primary-button" disabled={creating}>
+                      {creating ? t("common.loading") : t("libreoffice.createSubmit")}
                     </button>
                   </div>
                 </form>

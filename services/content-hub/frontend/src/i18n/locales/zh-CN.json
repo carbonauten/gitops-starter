@@ -579,6 +579,17 @@
     "newWriter": "Writer (.odt)",
     "newCalc": "Calc (.ods)",
     "newImpress": "Impress (.odp)",
+    "templateLabel": "模板",
+    "createSubmit": "创建",
+    "templates": {
+      "blank": "空白",
+      "letter": "信函",
+      "meeting_notes": "会议记录",
+      "budget": "预算",
+      "project_tracker": "项目跟踪",
+      "pitch": "路演",
+      "status_update": "状态更新"
+    },
     "createNeedsEditor": "需要编辑权限才能创建文档。",
     "manageInFiles": "在文件中管理",
     "existingTitle": "已有文档",
