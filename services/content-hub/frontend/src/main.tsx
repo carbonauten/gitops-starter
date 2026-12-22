@@ -5,6 +5,7 @@ import { registerSW } from "virtual:pwa-register";
 
 import App from "./App";
 import { AuthProvider } from "./hooks/useAuth";
+import { RolePreviewProvider } from "./hooks/useRolePreview";
 import { ShopApp } from "./pages/ShopApp";
 import "./i18n";
 import "./styles.css";
@@ -57,7 +58,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <Root />
       ) : (
         <AuthProvider>
-          <Root />
+          <RolePreviewProvider>
+            <Root />
+          </RolePreviewProvider>
         </AuthProvider>
       )}
     </BrowserRouter>

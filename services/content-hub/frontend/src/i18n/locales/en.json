@@ -45,6 +45,12 @@
     "publishSection": "Publishing",
     "monitoringSection": "Monitoring"
   },
+  "rolePreview": {
+    "label": "Role preview",
+    "ownRole": "My own role",
+    "bannerText": "Preview mode: you're viewing the app as \"{{role}}\". Real actions still use your own account.",
+    "exit": "Exit preview"
+  },
   "auth": {
     "signIn": "Sign in",
     "signInMicrosoft": "Sign in with Microsoft",

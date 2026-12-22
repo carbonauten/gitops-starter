@@ -8,6 +8,7 @@ import { SearchBar } from "./SearchBar";
 import { BrandLogo } from "./BrandLogo";
 import { ThemeToggle } from "./ThemeToggle";
 import { PwaInstallBanner } from "./PwaInstallBanner";
+import { RolePreviewBanner, RolePreviewSwitcher } from "./RolePreviewSwitcher";
 import { useAuth } from "../hooks/useAuth";
 import { usePermissions } from "../hooks/usePermissions";
 
@@ -170,6 +171,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   return (
     <aside className={`sidebar${open ? " sidebar-open" : ""}`}>
       <nav>
+        <RolePreviewSwitcher />
         <div className="nav-section-label">{t("nav.overviewSection")}</div>
         <NavItems items={overview} onNavigate={onNavigate} />
 
@@ -207,6 +209,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
       <TopBar onMenuToggle={() => setNavOpen((current) => !current)} />
+      <RolePreviewBanner />
       <PwaInstallBanner />
       <div className="app-body">
         {navOpen ? (
