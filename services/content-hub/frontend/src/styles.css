@@ -3099,6 +3099,13 @@ a {
   gap: 0.5rem;
 }
 
+/* UserPermissionsModal's 9 delegable admin-flag toggles. */
+.user-permissions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
 .recurrence-badge {
   margin-top: 0;
   vertical-align: middle;

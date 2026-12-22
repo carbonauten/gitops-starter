@@ -89,8 +89,20 @@ export function TopBar({ onMenuToggle }: { onMenuToggle: () => void }) {
 
 export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
   const { t } = useTranslation();
-  const { canEdit, canManageUsers, canManageShop, canManageWordpress, canApprove, canApproveCertificates } =
-    usePermissions();
+  const {
+    canEdit,
+    canManageUsers,
+    canManageShop,
+    canManageWordpress,
+    canApprove,
+    canApproveCertificates,
+    canManageEmployees,
+    canManageM365,
+    canManageMailServer,
+    canManageImap,
+    canManageDevices,
+    canViewAuditLog,
+  } = usePermissions();
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [expiringSoon, setExpiringSoon] = useState(0);
 
@@ -152,18 +164,27 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     monitoring.push({ to: "/shop-monitoring", label: t("nav.shopMonitoring"), icon: "▥" });
   }
 
-  const admin: NavItem[] = canManageUsers
-    ? [
-        { to: "/users", label: t("nav.users"), icon: "☰" },
-        { to: "/m365", label: t("nav.m365"), icon: "☁" },
-        { to: "/mail-server", label: t("nav.mailServer"), icon: "✉" },
-        { to: "/imap-mail", label: t("nav.imapMail"), icon: "▧" },
-        { to: "/device-management", label: t("nav.deviceManagement"), icon: "▥" },
-        { to: "/audit", label: t("nav.audit"), icon: "≡" },
-      ]
-    : [];
-  // Designers can't manage users/mail/audit, but can still manage
-  // WordPress - add it to the admin section independently of canManageUsers.
+  const admin: NavItem[] = [];
+  if (canManageEmployees) {
+    admin.push({ to: "/users", label: t("nav.users"), icon: "☰" });
+  }
+  if (canManageM365) {
+    admin.push({ to: "/m365", label: t("nav.m365"), icon: "☁" });
+  }
+  if (canManageMailServer) {
+    admin.push({ to: "/mail-server", label: t("nav.mailServer"), icon: "✉" });
+  }
+  if (canManageImap) {
+    admin.push({ to: "/imap-mail", label: t("nav.imapMail"), icon: "▧" });
+  }
+  if (canManageDevices) {
+    admin.push({ to: "/device-management", label: t("nav.deviceManagement"), icon: "▥" });
+  }
+  if (canViewAuditLog) {
+    admin.push({ to: "/audit", label: t("nav.audit"), icon: "≡" });
+  }
+  // WordPress management is independent of the other admin flags - it stays
+  // IT-Master only (STRATO automation touches live sites), not delegable.
   if (canManageWordpress) {
     admin.push({ to: "/wordpress", label: t("nav.wordpress"), icon: "❖" });
   }
