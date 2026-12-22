@@ -4569,15 +4569,32 @@ a {
   gap: 0.5rem;
 }
 
-.libreoffice-downloads {
+.libreoffice-downloads,
+.libreoffice-existing {
   padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--surface);
+  margin-bottom: 1.5rem;
+}
+
+.libreoffice-downloads-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
 }
 
 .libreoffice-downloads-head h2 {
   margin: 0.15rem 0 0.35rem;
+}
+
+.libreoffice-existing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 1rem;
 }
 
 .libreoffice-download-grid {

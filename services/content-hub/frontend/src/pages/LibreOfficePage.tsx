@@ -4,7 +4,10 @@ import { useTranslation } from "react-i18next";
 
 import {
   createLibreOfficeDocument,
+  fetchFiles,
   fetchLibreOfficeInfo,
+  fetchOfficeSession,
+  type FileAsset,
   type LibreOfficeInfo,
   type OfficeSession,
 } from "../api/client";
@@ -12,6 +15,20 @@ import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { OfficeOnlinePanel } from "../components/OfficeOnlinePanel";
 import { usePermissions } from "../hooks/usePermissions";
+
+const OFFICE_EXT = /\.(docx?|xlsx?|pptx?|odt|ods|odp)$/i;
+const OFFICE_MIME = /officedocument|msword|ms-excel|ms-powerpoint|opendocument/i;
+
+function isOfficeFile(file: FileAsset): boolean {
+  if (OFFICE_EXT.test(file.original_name)) return true;
+  return OFFICE_MIME.test(file.content_type || "");
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function LibreOfficePage() {
   const { t } = useTranslation();
@@ -24,6 +41,13 @@ export function LibreOfficePage() {
   const [title, setTitle] = useState("");
   const [officeOpen, setOfficeOpen] = useState(false);
   const [officeSession, setOfficeSession] = useState<OfficeSession | null>(null);
+  const [officeLoading, setOfficeLoading] = useState(false);
+  const [officeError, setOfficeError] = useState("");
+
+  const [existingFiles, setExistingFiles] = useState<FileAsset[]>([]);
+  const [existingLoading, setExistingLoading] = useState(true);
+  const [existingError, setExistingError] = useState("");
+  const [existingQuery, setExistingQuery] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -44,6 +68,28 @@ export function LibreOfficePage() {
     };
   }, [t]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setExistingLoading(true);
+    setExistingError("");
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const payload = await fetchFiles(existingQuery.trim() || undefined);
+          if (!cancelled) setExistingFiles(payload.files.filter(isOfficeFile));
+        } catch (err) {
+          if (!cancelled) setExistingError(err instanceof Error ? err.message : t("common.error"));
+        } finally {
+          if (!cancelled) setExistingLoading(false);
+        }
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [existingQuery, t]);
+
   async function handleCreate(kind: "writer" | "calc" | "impress") {
     if (!canEdit) return;
     setCreating(kind);
@@ -55,6 +101,7 @@ export function LibreOfficePage() {
         open_editor: Boolean(info?.online_editing_available),
       });
       if (result.session?.embed_url) {
+        setOfficeError("");
         setOfficeSession(result.session);
         setOfficeOpen(true);
       } else if (result.file?.id) {
@@ -65,6 +112,21 @@ export function LibreOfficePage() {
       setError(err instanceof Error ? err.message : t("common.error"));
     } finally {
       setCreating(null);
+    }
+  }
+
+  async function handleOpenExisting(file: FileAsset) {
+    setOfficeOpen(true);
+    setOfficeLoading(true);
+    setOfficeError("");
+    setOfficeSession(null);
+    try {
+      const session = await fetchOfficeSession("platform", file.id);
+      setOfficeSession(session);
+    } catch (err) {
+      setOfficeError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setOfficeLoading(false);
     }
   }
 
@@ -165,11 +227,57 @@ export function LibreOfficePage() {
               )}
               <form onSubmit={handleOpenFiles}>
                 <button type="submit" className="ghost-button" style={{ marginTop: "0.75rem" }}>
-                  {t("libreoffice.openExisting")}
+                  {t("libreoffice.manageInFiles")}
                 </button>
               </form>
             </article>
           </div>
+
+          <section className="libreoffice-existing">
+            <div className="libreoffice-downloads-head">
+              <div>
+                <p className="search-panel-label">{t("libreoffice.existingTitle")}</p>
+                <h2>{t("libreoffice.existingHeading")}</h2>
+                <p className="muted">{t("libreoffice.existingHint")}</p>
+              </div>
+              <input
+                type="search"
+                value={existingQuery}
+                onChange={(event) => setExistingQuery(event.target.value)}
+                placeholder={t("libreoffice.searchPlaceholder")}
+              />
+            </div>
+
+            {existingError ? <p className="error-text">{existingError}</p> : null}
+            {existingLoading ? (
+              <LoadingState />
+            ) : existingFiles.length === 0 ? (
+              <EmptyState message={t("libreoffice.noExisting")} icon="▣" />
+            ) : (
+              <div className="libreoffice-existing-list">
+                {existingFiles.map((file) => (
+                  <article key={file.id} className="list-card">
+                    <div>
+                      <h2>{file.original_name}</h2>
+                      <p className="muted">
+                        {formatFileSize(file.size_bytes || 0)}
+                        {file.uploaded_by_name ? ` · ${file.uploaded_by_name}` : ""}
+                      </p>
+                    </div>
+                    <div className="list-card-actions">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => void handleOpenExisting(file)}
+                      >
+                        {t("libreoffice.openDocument")}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
 
           <section className="libreoffice-downloads">
             <div className="libreoffice-downloads-head">
@@ -212,11 +320,13 @@ export function LibreOfficePage() {
       {officeOpen ? (
         <OfficeOnlinePanel
           session={officeSession}
-          loading={false}
-          error=""
+          loading={officeLoading}
+          error={officeError}
           onClose={() => {
             setOfficeOpen(false);
             setOfficeSession(null);
+            setOfficeError("");
+            setOfficeLoading(false);
           }}
         />
       ) : null}
