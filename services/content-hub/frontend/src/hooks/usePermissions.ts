@@ -9,24 +9,39 @@ import {
   canManageWordpress,
 } from "../api/client";
 import { useAuth } from "./useAuth";
+import { useRolePreview } from "./useRolePreview";
 
+// When an it_master is previewing another role, every flag below is derived
+// from the previewed role instead of the real one, so the whole app (nav,
+// route guards, buttons) renders exactly as that role would see it. Backend
+// requests still run with the real account's actual permissions — this is a
+// read-only UI preview, not impersonation — so it can only ever hide
+// features, never unlock ones the real account couldn't already reach.
 export function usePermissions() {
   const { user } = useAuth();
+  const { previewRole } = useRolePreview();
+
+  const effectiveRole = previewRole ?? user?.role;
+  const effectiveShopAccess = previewRole
+    ? previewRole === "it_master"
+    : Boolean(user?.can_manage_shop);
 
   return useMemo(
     () => ({
       user,
-      canEdit: user ? canEditContent(user.role) : false,
-      canManageUsers: user ? canManageUsers(user.role) : false,
-      canManageShop: canManageShop(user),
-      canManageWordpress: user ? canManageWordpress(user.role) : false,
-      canApprove: user ? canApproveContent(user.role) : false,
-      canApproveCertificates: user ? canApproveCertificates(user.role) : false,
-      isViewer: user?.role === "viewer",
-      isItMaster: user?.role === "it_master",
-      isCertManager: user?.role === "certificate_manager",
-      isDesigner: user?.role === "designer",
+      canEdit: effectiveRole ? canEditContent(effectiveRole) : false,
+      canManageUsers: effectiveRole ? canManageUsers(effectiveRole) : false,
+      canManageShop: effectiveRole
+        ? canManageShop({ role: effectiveRole, can_manage_shop: effectiveShopAccess })
+        : false,
+      canManageWordpress: effectiveRole ? canManageWordpress(effectiveRole) : false,
+      canApprove: effectiveRole ? canApproveContent(effectiveRole) : false,
+      canApproveCertificates: effectiveRole ? canApproveCertificates(effectiveRole) : false,
+      isViewer: effectiveRole === "viewer",
+      isItMaster: effectiveRole === "it_master",
+      isCertManager: effectiveRole === "certificate_manager",
+      isDesigner: effectiveRole === "designer",
     }),
-    [user],
+    [user, effectiveRole, effectiveShopAccess],
   );
 }

@@ -45,6 +45,12 @@
     "publishSection": "发布",
     "monitoringSection": "监控"
   },
+  "rolePreview": {
+    "label": "角色预览",
+    "ownRole": "我自己的角色",
+    "bannerText": "预览模式：你正在以「{{role}}」身份查看应用。实际操作仍使用你自己的账户执行。",
+    "exit": "退出预览"
+  },
   "auth": {
     "signIn": "登录",
     "signInMicrosoft": "使用 Microsoft 登录",

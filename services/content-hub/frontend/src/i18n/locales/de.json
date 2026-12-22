@@ -45,6 +45,12 @@
     "publishSection": "Veröffentlichen",
     "monitoringSection": "Monitoring"
   },
+  "rolePreview": {
+    "label": "Rollenvorschau",
+    "ownRole": "Eigene Rolle",
+    "bannerText": "Vorschau-Modus: Du siehst die App als „{{role}}“. Echte Aktionen laufen weiter über dein eigenes Konto.",
+    "exit": "Vorschau beenden"
+  },
   "auth": {
     "signIn": "Anmelden",
     "signInMicrosoft": "Mit Microsoft anmelden",

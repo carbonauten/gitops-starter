@@ -335,6 +335,45 @@ a {
   }
 }
 
+.role-preview-switcher {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0.25rem 1rem 0.85rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: rgba(var(--surface-rgb), 0.6);
+}
+
+.role-preview-switcher label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.role-preview-switcher .admin-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.role-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.65rem 1rem 0;
+  padding: 0.6rem 1rem;
+  border-radius: 10px;
+  background: rgba(217, 119, 6, 0.14);
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
 .nav-section-label {
   margin: 1.15rem 1rem 0.35rem;
   padding-top: 0.65rem;
