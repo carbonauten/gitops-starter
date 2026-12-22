@@ -328,6 +328,12 @@ export function FilesPage() {
   const currentSource = sources.find((entry) => entry.id === source);
   const files = browse?.files ?? [];
   const folders = browse?.folders ?? [];
+  // While searching, folder cards in the main results aren't filtered by the
+  // query at all (the backend always returns every folder at this level) -
+  // showing them alongside real matches is misleading, and folder navigation
+  // is already available in the sidebar tree, so hide them here.
+  const isSearching = query.trim().length > 0;
+  const resultFolders = isSearching ? [] : folders;
   const onedriveSource = sources.find((entry) => entry.id === "onedrive");
 
   return (
@@ -540,13 +546,13 @@ export function FilesPage() {
 
           {loading ? <LoadingState /> : null}
           {error ? <p className="error-text">{error}</p> : null}
-          {!loading && files.length === 0 && folders.length === 0 ? (
+          {!loading && files.length === 0 && resultFolders.length === 0 ? (
             <EmptyState message={t("files.empty")} icon="▣" />
           ) : null}
 
           <div className="list-stack">
             {!loading
-              ? folders.map((folder) => (
+              ? resultFolders.map((folder) => (
                   <button
                     key={`folder-${folder.id}`}
                     type="button"
