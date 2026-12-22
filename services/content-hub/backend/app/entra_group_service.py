@@ -7,10 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .database import EntraGroupRoleMapping
-from .roles import ALL_ROLES, ROLE_CERT_MANAGER, ROLE_EDITOR, ROLE_IT_MASTER, ROLE_VIEWER
+from .roles import ALL_ROLES, ROLE_EDITOR, ROLE_ENGINEER, ROLE_IT_MASTER, ROLE_VIEWER
 
 # Highest-priority role wins when a user belongs to groups mapped to several roles.
-_ROLE_PRIORITY = {ROLE_IT_MASTER: 0, ROLE_CERT_MANAGER: 1, ROLE_EDITOR: 2, ROLE_VIEWER: 3}
+_ROLE_PRIORITY = {ROLE_IT_MASTER: 0, ROLE_EDITOR: 1, ROLE_ENGINEER: 1, ROLE_VIEWER: 2}
 
 
 def mapping_to_dict(mapping: EntraGroupRoleMapping) -> dict[str, Any]:

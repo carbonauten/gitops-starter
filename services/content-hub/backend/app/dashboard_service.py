@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from .certificates import compute_certificate_status, days_until_expiry, expiry_window_end
 from .database import Article, Certificate, Publication
-from .roles import APPROVAL_ROLES, CERT_APPROVAL_ROLES
+from .roles import APPROVAL_ROLES, can_approve_certificate_renewal
 
 
 def _article_summary(article: Article) -> dict[str, Any]:
@@ -66,7 +66,7 @@ def build_home_dashboard(db: Session, user: dict) -> dict[str, Any]:
         )
         for article in pending_articles:
             approvals.append({"kind": "article_review", **_article_summary(article)})
-    if role in CERT_APPROVAL_ROLES or role in APPROVAL_ROLES:
+    if can_approve_certificate_renewal(role, user.get("can_approve_certificates")) or role in APPROVAL_ROLES:
         pending_renewals = list(
             db.scalars(
                 select(Certificate)

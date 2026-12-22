@@ -761,7 +761,8 @@
       "role": "Role",
       "platformAccess": "Platform access",
       "lastLogin": "Last login",
-      "shopAccess": "Shop products"
+      "shopAccess": "Shop products",
+      "certApproval": "Certificate approval"
     },
     "tabs": {
       "employees": "Employees",
@@ -787,15 +788,13 @@
     "roles": {
       "it_master": "IT master",
       "editor": "Editor",
-      "certificate_manager": "Certificate manager",
-      "designer": "Designer",
+      "engineering": "Engineering",
       "viewer": "Viewer"
     },
     "roleDescriptions": {
       "it_master": "Full access including employee management and approvals",
       "editor": "Create and edit content",
-      "certificate_manager": "Manage and approve certificate renewals",
-      "designer": "Install and manage WordPress sites",
+      "engineering": "Create and edit technical content",
       "viewer": "Read-only access"
     },
     "invites": {
@@ -838,6 +837,10 @@
       },
       "empty": "No group mappings yet.",
       "confirmDelete": "Remove the mapping for {{name}}?"
+    },
+    "certApproval": {
+      "on": "Approval enabled",
+      "off": "No approval"
     }
   },
   "invite": {

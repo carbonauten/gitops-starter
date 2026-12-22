@@ -403,7 +403,8 @@
       "role": "Rolle",
       "platformAccess": "Plattformzugriff",
       "lastLogin": "Letzter Login",
-      "shopAccess": "Shop-Produkte"
+      "shopAccess": "Shop-Produkte",
+      "certApproval": "Zertifikats-Freigabe"
     },
     "tabs": {
       "employees": "Mitarbeiter",
@@ -429,15 +430,13 @@
     "roles": {
       "it_master": "IT-Master",
       "editor": "Redakteur",
-      "certificate_manager": "Zertifikats-Manager",
-      "designer": "Designer",
+      "engineering": "Engineering",
       "viewer": "Leser"
     },
     "roleDescriptions": {
       "it_master": "Vollzugriff inkl. Mitarbeiterverwaltung und Freigaben",
       "editor": "Inhalte erstellen und bearbeiten",
-      "certificate_manager": "Zertifikate verwalten und Erneuerungen freigeben",
-      "designer": "WordPress-Seiten installieren und verwalten",
+      "engineering": "Technische Inhalte erstellen und bearbeiten",
       "viewer": "Nur Lesen, keine Bearbeitung"
     },
     "invites": {
@@ -480,6 +479,10 @@
       },
       "empty": "Noch keine Gruppen-Mappings.",
       "confirmDelete": "Mapping für {{name}} entfernen?"
+    },
+    "certApproval": {
+      "on": "Freigabe aktiv",
+      "off": "Keine Freigabe"
     }
   },
   "invite": {

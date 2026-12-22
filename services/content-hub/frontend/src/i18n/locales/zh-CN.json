@@ -403,7 +403,8 @@
       "role": "角色",
       "platformAccess": "平台访问",
       "lastLogin": "上次登录",
-      "shopAccess": "商店产品"
+      "shopAccess": "商店产品",
+      "certApproval": "证书审批权限"
     },
     "tabs": {
       "employees": "员工",
@@ -429,15 +430,13 @@
     "roles": {
       "it_master": "IT 主管理员",
       "editor": "编辑者",
-      "certificate_manager": "证书管理员",
-      "designer": "设计师",
+      "engineering": "工程",
       "viewer": "只读"
     },
     "roleDescriptions": {
       "it_master": "完全访问权限，包括员工管理和审批",
       "editor": "创建和编辑内容",
-      "certificate_manager": "管理证书并审批续期",
-      "designer": "安装和管理 WordPress 网站",
+      "engineering": "创建和编辑技术内容",
       "viewer": "只读，不可编辑"
     },
     "invites": {
@@ -480,6 +479,10 @@
       },
       "empty": "暂无组映射。",
       "confirmDelete": "移除 {{name}} 的映射？"
+    },
+    "certApproval": {
+      "on": "已启用审批",
+      "off": "未启用审批"
     }
   },
   "invite": {

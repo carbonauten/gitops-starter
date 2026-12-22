@@ -12,7 +12,13 @@ from .database import Department, UserAccount
 from .entra_group_service import resolve_role_from_groups
 from .i18n import normalize_language
 from .password_service import hash_password, verify_password
-from .roles import ALL_ROLES, ROLE_EDITOR, ROLE_IT_MASTER, can_manage_shop as role_can_manage_shop
+from .roles import (
+    ALL_ROLES,
+    ROLE_EDITOR,
+    ROLE_IT_MASTER,
+    can_approve_certificate_renewal as role_can_approve_certificates,
+    can_manage_shop as role_can_manage_shop,
+)
 
 ROLE_SOURCE_MANUAL = "manual"  # set explicitly by an IT master (UI, invite, direct create) — blocks group sync
 ROLE_SOURCE_DEFAULT = "default"  # fell back to IT_ADMIN_EMAILS / default_user_role at first login
@@ -54,6 +60,7 @@ def resolve_role_for_email(email: str, settings: Settings | None = None) -> str:
 
 def user_to_session(user: UserAccount, department: Department | None = None) -> dict:
     shop_access = role_can_manage_shop(user.role, getattr(user, "can_manage_shop", False))
+    cert_approval = role_can_approve_certificates(user.role, getattr(user, "can_approve_certificates", False))
     is_env_locked = user.email.lower() in get_settings().it_admin_emails_list
     return {
         "id": user.entra_id,
@@ -67,6 +74,7 @@ def user_to_session(user: UserAccount, department: Department | None = None) -> 
         "language": user.language,
         "is_active": user.is_active,
         "can_manage_shop": shop_access,
+        "can_approve_certificates": cert_approval,
         "is_env_locked": is_env_locked,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
     }
@@ -179,6 +187,7 @@ def ensure_initial_admin(db: Session) -> None:
             language=settings.default_language,
             is_active=True,
             can_manage_shop=True,
+            can_approve_certificates=True,
             last_login_at=datetime.now(timezone.utc),
         )
         db.add(user)
@@ -189,6 +198,7 @@ def ensure_initial_admin(db: Session) -> None:
         sync_master_role_from_env(db, user)
         if user.role == ROLE_IT_MASTER:
             user.can_manage_shop = True
+            user.can_approve_certificates = True
 
     db.commit()
 
@@ -202,6 +212,7 @@ def create_user_account(
     role: str,
     department_id: str | None = None,
     can_manage_shop: bool = False,
+    can_approve_certificates: bool = False,
 ) -> UserAccount:
     if role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
@@ -219,6 +230,7 @@ def create_user_account(
             raise HTTPException(status_code=404, detail="not_found")
 
     resolved_role = role if normalized_email not in get_settings().it_admin_emails_list else ROLE_IT_MASTER
+    is_it_master = resolved_role == ROLE_IT_MASTER
     user = UserAccount(
         entra_id=f"local-{uuid4()}",
         email=normalized_email,
@@ -229,7 +241,8 @@ def create_user_account(
         password_hash=hash_password(password),
         language=get_settings().default_language,
         is_active=True,
-        can_manage_shop=True if resolved_role == ROLE_IT_MASTER else bool(can_manage_shop),
+        can_manage_shop=True if is_it_master else bool(can_manage_shop),
+        can_approve_certificates=True if is_it_master else bool(can_approve_certificates),
     )
     db.add(user)
     db.commit()
@@ -269,6 +282,7 @@ def update_user_role(db: Session, user_id: str, role: str) -> UserAccount:
     user.role_source = ROLE_SOURCE_MANUAL
     if role == ROLE_IT_MASTER:
         user.can_manage_shop = True
+        user.can_approve_certificates = True
     db.commit()
     db.refresh(user)
     return user
@@ -308,6 +322,19 @@ def update_user_shop_access(db: Session, user_id: str, can_manage_shop_flag: boo
         user.can_manage_shop = True
     else:
         user.can_manage_shop = bool(can_manage_shop_flag)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def update_user_cert_approval(db: Session, user_id: str, can_approve_certificates_flag: bool) -> UserAccount:
+    user = db.get(UserAccount, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="not_found")
+    if user.role == ROLE_IT_MASTER:
+        user.can_approve_certificates = True
+    else:
+        user.can_approve_certificates = bool(can_approve_certificates_flag)
     db.commit()
     db.refresh(user)
     return user

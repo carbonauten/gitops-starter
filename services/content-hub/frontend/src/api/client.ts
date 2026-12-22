@@ -3,13 +3,14 @@ export type User = {
   db_id: string;
   name: string;
   email: string;
-  role: "it_master" | "editor" | "certificate_manager" | "designer" | "viewer";
+  role: "it_master" | "editor" | "engineering" | "viewer";
   role_source?: "manual" | "default" | "entra_group";
   department_id?: string | null;
   department_name?: string | null;
   language: string;
   is_active: boolean;
   can_manage_shop?: boolean;
+  can_approve_certificates?: boolean;
   is_env_locked?: boolean;
   last_login_at?: string | null;
 };
@@ -56,15 +57,19 @@ export type PublicInvite = {
 };
 
 export function canEditContent(role: User["role"]): boolean {
-  return role === "it_master" || role === "editor" || role === "certificate_manager";
+  return role === "it_master" || role === "editor" || role === "engineering";
 }
 
 export function canApproveContent(role: User["role"]): boolean {
   return role === "it_master";
 }
 
-export function canApproveCertificates(role: User["role"]): boolean {
-  return role === "it_master" || role === "certificate_manager";
+export function canApproveCertificates(
+  user: Pick<User, "role" | "can_approve_certificates"> | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "it_master") return true;
+  return Boolean(user.can_approve_certificates);
 }
 
 export function canManageUsers(role: User["role"]): boolean {
@@ -72,7 +77,7 @@ export function canManageUsers(role: User["role"]): boolean {
 }
 
 export function canManageWordpress(role: User["role"]): boolean {
-  return role === "it_master" || role === "designer";
+  return role === "it_master";
 }
 
 export function canManageShop(user: Pick<User, "role" | "can_manage_shop"> | null | undefined): boolean {
@@ -2475,6 +2480,14 @@ export async function updateUserShopAccess(userId: string, canManageShopFlag: bo
   const payload = await request<{ user: User }>(`/api/user/users/${userId}/shop-access`, {
     method: "PATCH",
     body: JSON.stringify({ can_manage_shop: canManageShopFlag }),
+  });
+  return payload.user;
+}
+
+export async function updateUserCertApproval(userId: string, canApproveCertificatesFlag: boolean): Promise<User> {
+  const payload = await request<{ user: User }>(`/api/user/users/${userId}/cert-approval`, {
+    method: "PATCH",
+    body: JSON.stringify({ can_approve_certificates: canApproveCertificatesFlag }),
   });
   return payload.user;
 }

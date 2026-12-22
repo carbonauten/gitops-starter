@@ -440,6 +440,23 @@ a {
   border-bottom: none;
 }
 
+/* Keep the row actions (password reset, revoke, delete, ...) reachable
+   without horizontal scrolling on wide tables like the employee list. */
+.admin-table th:last-child,
+.admin-table td:last-child {
+  position: sticky;
+  right: 0;
+  box-shadow: -6px 0 6px -6px rgba(0, 0, 0, 0.25);
+}
+
+.admin-table th:last-child {
+  background: var(--surface-muted);
+}
+
+.admin-table td:last-child {
+  background: rgb(var(--surface-rgb));
+}
+
 .m365-card-list {
   display: none;
   gap: 0.85rem;

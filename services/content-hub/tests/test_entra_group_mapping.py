@@ -73,16 +73,16 @@ def test_login_applies_group_role_and_locks_after_manual_override(client):
 
     db = _SessionLocal()
     try:
-        create_group_mapping(db, entra_group_id="grp-certs", entra_group_name="Zertifikate", role="certificate_manager")
+        create_group_mapping(db, entra_group_id="grp-eng", entra_group_name="Technik", role="engineering")
 
         user = upsert_user_from_login(
             db,
             entra_id="entra-groups-1",
             email="groups-user@carbonauten.com",
             name="Groups User",
-            group_ids=["grp-certs"],
+            group_ids=["grp-eng"],
         )
-        assert user.role == "certificate_manager"
+        assert user.role == "engineering"
         assert user.role_source == ROLE_SOURCE_ENTRA_GROUP
 
         # Next login without that group anymore -> no mapping match, role stays (no None-role fallback)
@@ -93,7 +93,7 @@ def test_login_applies_group_role_and_locks_after_manual_override(client):
             name="Groups User",
             group_ids=["grp-unrelated"],
         )
-        assert user.role == "certificate_manager"
+        assert user.role == "engineering"
 
         # IT master manually overrides the role -> locks out future group sync
         update_user_role(db, user.id, "viewer")
@@ -105,7 +105,7 @@ def test_login_applies_group_role_and_locks_after_manual_override(client):
             entra_id="entra-groups-1",
             email="groups-user@carbonauten.com",
             name="Groups User",
-            group_ids=["grp-certs"],
+            group_ids=["grp-eng"],
         )
         assert user.role == "viewer"
     finally:
