@@ -17,6 +17,7 @@ import {
   revokeInvite,
   updateDepartment,
   updateUserActive,
+  updateUserCertApproval,
   updateUserDepartment,
   updateUserPassword,
   updateUserRole,
@@ -28,7 +29,7 @@ import {
   type UserInvite,
 } from "../api/client";
 
-const ROLES: User["role"][] = ["it_master", "editor", "certificate_manager", "designer", "viewer"];
+const ROLES: User["role"][] = ["it_master", "editor", "engineering", "viewer"];
 
 function slugifyDepartmentCode(name: string): string {
   return name
@@ -177,6 +178,18 @@ export function UsersAdminPage() {
     setBusyId(user.db_id);
     try {
       await updateUserShopAccess(user.db_id, canManageShopFlag);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCertApprovalChange(user: User, canApproveCertificatesFlag: boolean) {
+    setBusyId(user.db_id);
+    try {
+      await updateUserCertApproval(user.db_id, canApproveCertificatesFlag);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -492,6 +505,7 @@ export function UsersAdminPage() {
                 <th>{t("users.columns.department")}</th>
                 <th>{t("users.columns.role")}</th>
                 <th>{t("users.columns.shopAccess")}</th>
+                <th>{t("users.columns.certApproval")}</th>
                 <th>{t("users.columns.platformAccess")}</th>
                 <th>{t("users.columns.lastLogin")}</th>
                 <th>{t("departments.columns.actions")}</th>
@@ -560,6 +574,21 @@ export function UsersAdminPage() {
                           {locked || user.can_manage_shop
                             ? t("users.shopAccess.on")
                             : t("users.shopAccess.off")}
+                        </span>
+                      </label>
+                    </td>
+                    <td>
+                      <label className="access-toggle">
+                        <input
+                          type="checkbox"
+                          checked={locked || Boolean(user.can_approve_certificates)}
+                          disabled={locked || isBusy}
+                          onChange={(event) => void handleCertApprovalChange(user, event.target.checked)}
+                        />
+                        <span>
+                          {locked || user.can_approve_certificates
+                            ? t("users.certApproval.on")
+                            : t("users.certApproval.off")}
                         </span>
                       </label>
                     </td>

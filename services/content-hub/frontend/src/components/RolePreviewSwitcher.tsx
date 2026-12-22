@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { User } from "../api/client";
 import { useRolePreview } from "../hooks/useRolePreview";
 
-const PREVIEW_ROLES: User["role"][] = ["it_master", "editor", "certificate_manager", "designer", "viewer"];
+const PREVIEW_ROLES: User["role"][] = ["it_master", "editor", "engineering", "viewer"];
 
 export function RolePreviewSwitcher() {
   const { t } = useTranslation();

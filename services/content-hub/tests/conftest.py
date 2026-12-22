@@ -106,7 +106,7 @@ def viewer_auth_client(client):
 
 
 @pytest.fixture
-def designer_auth_client(client):
-    _seed_password_user(role="designer")
+def engineer_auth_client(client):
+    _seed_password_user(role="engineering")
     _login(client)
     return client

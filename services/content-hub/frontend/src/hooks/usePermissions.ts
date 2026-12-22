@@ -25,6 +25,9 @@ export function usePermissions() {
   const effectiveShopAccess = previewRole
     ? previewRole === "it_master"
     : Boolean(user?.can_manage_shop);
+  const effectiveCertApproval = previewRole
+    ? previewRole === "it_master"
+    : Boolean(user?.can_approve_certificates);
 
   return useMemo(
     () => ({
@@ -36,12 +39,12 @@ export function usePermissions() {
         : false,
       canManageWordpress: effectiveRole ? canManageWordpress(effectiveRole) : false,
       canApprove: effectiveRole ? canApproveContent(effectiveRole) : false,
-      canApproveCertificates: effectiveRole ? canApproveCertificates(effectiveRole) : false,
+      canApproveCertificates: effectiveRole
+        ? canApproveCertificates({ role: effectiveRole, can_approve_certificates: effectiveCertApproval })
+        : false,
       isViewer: effectiveRole === "viewer",
       isItMaster: effectiveRole === "it_master",
-      isCertManager: effectiveRole === "certificate_manager",
-      isDesigner: effectiveRole === "designer",
     }),
-    [user, effectiveRole, effectiveShopAccess],
+    [user, effectiveRole, effectiveShopAccess, effectiveCertApproval],
   );
 }

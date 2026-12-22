@@ -31,6 +31,7 @@ from ..user_service import (
     enrich_user_session,
     list_users,
     update_user_active,
+    update_user_cert_approval,
     update_user_department,
     update_user_password,
     update_user_role,
@@ -46,7 +47,7 @@ class LanguageUpdate(BaseModel):
 
 
 class RoleUpdate(BaseModel):
-    role: str = Field(..., description="it_master, editor, certificate_manager, or viewer")
+    role: str = Field(..., description="it_master, editor, engineering, or viewer")
 
 
 class ActiveUpdate(BaseModel):
@@ -61,9 +62,10 @@ class UserCreate(BaseModel):
     email: str = Field(..., min_length=3, max_length=200)
     name: str = Field(..., min_length=1, max_length=200)
     password: str = Field(..., min_length=8, max_length=200)
-    role: str = Field(..., description="it_master, editor, certificate_manager, or viewer")
+    role: str = Field(..., description="it_master, editor, engineering, or viewer")
     department_id: Optional[str] = None
     can_manage_shop: bool = False
+    can_approve_certificates: bool = False
 
 
 class PasswordUpdate(BaseModel):
@@ -74,16 +76,20 @@ class ShopAccessUpdate(BaseModel):
     can_manage_shop: bool
 
 
+class CertApprovalUpdate(BaseModel):
+    can_approve_certificates: bool
+
+
 class InviteCreate(BaseModel):
     email: str = Field(..., min_length=3, max_length=200)
-    role: str = Field(..., description="it_master, editor, certificate_manager, or viewer")
+    role: str = Field(..., description="it_master, editor, engineering, or viewer")
     department_id: Optional[str] = None
 
 
 class GroupMappingCreate(BaseModel):
     entra_group_id: str = Field(..., min_length=1, max_length=100)
     entra_group_name: str = Field(default="", max_length=200)
-    role: str = Field(..., description="it_master, editor, certificate_manager, or viewer")
+    role: str = Field(..., description="it_master, editor, engineering, or viewer")
 
 
 @router.patch("/language")
@@ -141,6 +147,7 @@ def create_user(
         role=payload.role,
         department_id=payload.department_id,
         can_manage_shop=payload.can_manage_shop,
+        can_approve_certificates=payload.can_approve_certificates,
     )
     log_audit(
         db,
@@ -148,7 +155,12 @@ def create_user(
         entity_id=user.id,
         action="created",
         actor=admin,
-        details={"email": user.email, "role": user.role, "can_manage_shop": user.can_manage_shop},
+        details={
+            "email": user.email,
+            "role": user.role,
+            "can_manage_shop": user.can_manage_shop,
+            "can_approve_certificates": user.can_approve_certificates,
+        },
     )
     return {"user": enrich_user_session(db, user)}
 
@@ -193,6 +205,27 @@ def set_user_shop_access(
         action="shop_access_changed",
         actor=admin,
         details={"email": user.email, "from": previous_flag, "to": user.can_manage_shop},
+    )
+    return {"user": enrich_user_session(db, user)}
+
+
+@router.patch("/users/{user_id}/cert-approval")
+def set_user_cert_approval(
+    user_id: str,
+    payload: CertApprovalUpdate,
+    db: Session = Depends(get_db),
+    admin: dict = Depends(require_it_master),
+) -> dict:
+    previous = db.get(UserAccount, user_id)
+    previous_flag = previous.can_approve_certificates if previous else None
+    user = update_user_cert_approval(db, user_id, payload.can_approve_certificates)
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="cert_approval_changed",
+        actor=admin,
+        details={"email": user.email, "from": previous_flag, "to": user.can_approve_certificates},
     )
     return {"user": enrich_user_session(db, user)}
 

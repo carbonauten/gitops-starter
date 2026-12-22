@@ -22,10 +22,9 @@ def test_viewer_cannot_access_wordpress(viewer_auth_client):
     assert response.status_code == 403
 
 
-def test_designer_sees_unconfigured_status(designer_auth_client):
-    response = designer_auth_client.get("/api/wordpress/status")
-    assert response.status_code == 200
-    assert response.json()["configured"] is False
+def test_engineer_cannot_access_wordpress(engineer_auth_client):
+    response = engineer_auth_client.get("/api/wordpress/status")
+    assert response.status_code == 403
 
 
 def test_it_master_sees_unconfigured_status(it_auth_client):
@@ -34,32 +33,33 @@ def test_it_master_sees_unconfigured_status(it_auth_client):
     assert response.json()["configured"] is False
 
 
-def test_wordpress_reuses_strato_automation_config(designer_auth_client):
+def test_wordpress_reuses_strato_automation_config(it_auth_client):
     # WordPress automation has no config endpoints of its own - it reads the
     # same stored Strato customer login that /api/strato-automation/config
-    # writes. A designer can't write that config (it_master-only), but can
-    # see it reflected once an it_master has saved it.
-    saved = designer_auth_client.put(
+    # writes, so saving it there is reflected in the wordpress status.
+    saved = it_auth_client.put(
         "/api/strato-automation/config",
         json={"customer_number": "74845696", "password": "test-strato-password"},
     )
-    assert saved.status_code == 403
+    assert saved.status_code == 200
 
-    status = designer_auth_client.get("/api/wordpress/status")
+    status = it_auth_client.get("/api/wordpress/status")
     assert status.status_code == 200
-    assert status.json()["configured"] is False
+    assert status.json()["configured"] is True
+
+    it_auth_client.delete("/api/strato-automation/config")
 
 
-def test_list_installations_requires_config_first(designer_auth_client):
+def test_list_installations_requires_config_first(it_auth_client):
     # No patching here - the real service function's "not configured" check
     # runs before any Playwright import, exercising the real code path
     # without needing a browser.
-    response = designer_auth_client.get("/api/wordpress/installations")
+    response = it_auth_client.get("/api/wordpress/installations")
     assert response.status_code == 400
 
 
-def test_install_requires_config_first(designer_auth_client):
-    response = designer_auth_client.post(
+def test_install_requires_config_first(it_auth_client):
+    response = it_auth_client.post(
         "/api/wordpress/install",
         json={"mode": "flexibility", "domain": "carbonauten.com"},
     )
@@ -80,14 +80,7 @@ def test_install_rejects_unknown_mode(it_auth_client):
     it_auth_client.delete("/api/strato-automation/config")
 
 
-def test_list_installations_surfaces_automation_error_with_screenshot(designer_auth_client):
-    designer_put = designer_auth_client.put(
-        "/api/strato-automation/config",
-        json={"customer_number": "74845696", "password": "test-strato-password"},
-    )
-    assert designer_put.status_code == 403
-    # Seed config as it_master instead (designer can't write it), then
-    # continue exercising the designer's read/list access below.
+def test_list_installations_surfaces_automation_error_with_screenshot(it_auth_client):
     from app.database import PlatformStratoSettings, _SessionLocal
     from app.user_integration_store import encrypt_secret
 
@@ -103,7 +96,7 @@ def test_list_installations_surfaces_automation_error_with_screenshot(designer_a
         raise WordPressAutomationError("wordpress_automation_login_failed", "ZmFrZS1zY3JlZW5zaG90")
 
     with patch("app.routes.wordpress.list_wordpress_installations", side_effect=_fake_list):
-        response = designer_auth_client.get("/api/wordpress/installations")
+        response = it_auth_client.get("/api/wordpress/installations")
     assert response.status_code == 502
     payload = response.json()
     assert payload["code"] == "wordpress_automation_login_failed"
@@ -170,7 +163,7 @@ def test_resume_install_with_captcha_success(it_auth_client):
     assert response.json()["installation"]["domain"] == "carbonauten.com"
 
 
-def test_resume_installations_list_with_captcha_success(designer_auth_client):
+def test_resume_installations_list_with_captcha_success(it_auth_client):
     async def _fake_resume(session_id, captcha_code):
         return {
             "status": "listed",
@@ -178,7 +171,7 @@ def test_resume_installations_list_with_captcha_success(designer_auth_client):
         }
 
     with patch("app.routes.wordpress.resume_list_wordpress_installations", side_effect=_fake_resume):
-        response = designer_auth_client.post(
+        response = it_auth_client.post(
             "/api/wordpress/installations/captcha",
             json={"session_id": "abc123", "captcha_code": "0802"},
         )

@@ -6,7 +6,14 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .roles import ADMIN_ROLES, APPROVAL_ROLES, CERT_APPROVAL_ROLES, EDIT_ROLES, can_manage_shop, can_manage_wordpress
+from .roles import (
+    ADMIN_ROLES,
+    APPROVAL_ROLES,
+    EDIT_ROLES,
+    can_approve_certificate_renewal,
+    can_manage_shop,
+    can_manage_wordpress,
+)
 from .user_service import enrich_user_session, get_user_by_entra_id, sync_master_role_from_env
 
 
@@ -51,7 +58,7 @@ def require_approver(user: dict[str, Any] = Depends(get_current_user)) -> dict[s
 
 
 def require_cert_approver(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    if user.get("role") not in CERT_APPROVAL_ROLES:
+    if not can_approve_certificate_renewal(user.get("role") or "", user.get("can_approve_certificates")):
         raise HTTPException(status_code=403, detail="forbidden")
     return user
 

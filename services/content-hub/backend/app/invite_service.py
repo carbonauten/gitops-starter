@@ -31,6 +31,7 @@ def _invite_is_pending(invite: UserInvite, now: datetime | None = None) -> bool:
 ROLE_LABELS = {
     "it_master": "IT-Master",
     "editor": "Redakteur",
+    "engineering": "Engineering",
     "viewer": "Leser",
 }
 
