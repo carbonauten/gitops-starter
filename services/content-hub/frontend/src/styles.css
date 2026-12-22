@@ -1261,6 +1261,18 @@ a {
   border-color: var(--border);
 }
 
+.file-folder-node-all {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.file-folder-node-all.active {
+  color: var(--primary);
+}
+
 .file-folder-card {
   cursor: pointer;
   text-align: left;
