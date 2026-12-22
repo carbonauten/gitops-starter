@@ -785,7 +785,9 @@
     },
     "roleSource": {
       "entraGroup": "via Entra group",
-      "entraGroupHint": "This role was auto-assigned from an Entra group membership. Changing it here switches to manual and stops future group sync for this user."
+      "entraGroupHint": "This role was auto-assigned from an Entra group membership. Changing it here switches to manual and stops future group sync for this user.",
+      "envLocked": "IT master (fixed, via server config)",
+      "envLockedHint": "This account is fixed as IT master via server configuration (IT_ADMIN_EMAILS) and cannot be demoted or deactivated here. Change the server configuration to update this."
     },
     "groups": {
       "hint": "Map Entra ID (Azure AD) security groups to a platform role. On sign-in, a user's group membership sets their role automatically — unless an IT master has set it manually here.",

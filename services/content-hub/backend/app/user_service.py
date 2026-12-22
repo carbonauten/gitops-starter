@@ -54,6 +54,7 @@ def resolve_role_for_email(email: str, settings: Settings | None = None) -> str:
 
 def user_to_session(user: UserAccount, department: Department | None = None) -> dict:
     shop_access = role_can_manage_shop(user.role, getattr(user, "can_manage_shop", False))
+    is_env_locked = user.email.lower() in get_settings().it_admin_emails_list
     return {
         "id": user.entra_id,
         "db_id": user.id,
@@ -66,6 +67,7 @@ def user_to_session(user: UserAccount, department: Department | None = None) -> 
         "language": user.language,
         "is_active": user.is_active,
         "can_manage_shop": shop_access,
+        "is_env_locked": is_env_locked,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
     }
 

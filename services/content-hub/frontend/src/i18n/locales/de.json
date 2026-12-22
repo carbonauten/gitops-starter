@@ -444,7 +444,9 @@
     },
     "roleSource": {
       "entraGroup": "via Entra-Gruppe",
-      "entraGroupHint": "Diese Rolle wurde automatisch aus einer Entra-Gruppenmitgliedschaft übernommen. Wird sie hier geändert, gilt sie als manuell gesetzt und wird beim nächsten Login nicht mehr automatisch überschrieben."
+      "entraGroupHint": "Diese Rolle wurde automatisch aus einer Entra-Gruppenmitgliedschaft übernommen. Wird sie hier geändert, gilt sie als manuell gesetzt und wird beim nächsten Login nicht mehr automatisch überschrieben.",
+      "envLocked": "IT-Master (fest, via Server-Konfiguration)",
+      "envLockedHint": "Dieses Konto ist über die Server-Konfiguration (IT_ADMIN_EMAILS) fest als IT-Master hinterlegt und kann hier nicht herabgestuft oder deaktiviert werden. Um das zu ändern, muss die Server-Konfiguration angepasst werden."
     },
     "groups": {
       "hint": "Entra-ID-(Azure-AD-)Sicherheitsgruppen einer Plattform-Rolle zuordnen. Beim Login setzt die Gruppenmitgliedschaft automatisch die Rolle — außer ein IT-Master hat sie hier manuell festgelegt.",

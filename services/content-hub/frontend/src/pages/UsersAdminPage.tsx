@@ -538,7 +538,11 @@ export function UsersAdminPage() {
                           </option>
                         ))}
                       </select>
-                      {user.role_source === "entra_group" ? (
+                      {user.is_env_locked ? (
+                        <span className="role-source-tag" title={t("users.roleSource.envLockedHint")}>
+                          {t("users.roleSource.envLocked")}
+                        </span>
+                      ) : user.role_source === "entra_group" ? (
                         <span className="role-source-tag" title={t("users.roleSource.entraGroupHint")}>
                           {t("users.roleSource.entraGroup")}
                         </span>

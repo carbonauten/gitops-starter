@@ -10,6 +10,7 @@ export type User = {
   language: string;
   is_active: boolean;
   can_manage_shop?: boolean;
+  is_env_locked?: boolean;
   last_login_at?: string | null;
 };
 

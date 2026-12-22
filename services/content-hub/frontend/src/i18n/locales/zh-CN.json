@@ -444,7 +444,9 @@
     },
     "roleSource": {
       "entraGroup": "来自 Entra 组",
-      "entraGroupHint": "该角色是根据 Entra 组成员身份自动分配的。在此更改后将转为手动设置，之后登录不会再自动覆盖。"
+      "entraGroupHint": "该角色是根据 Entra 组成员身份自动分配的。在此更改后将转为手动设置，之后登录不会再自动覆盖。",
+      "envLocked": "IT 主管（固定，由服务器配置设定）",
+      "envLockedHint": "该账户通过服务器配置（IT_ADMIN_EMAILS）被固定为 IT 主管，无法在此处降级或停用。如需更改，请调整服务器配置。"
     },
     "groups": {
       "hint": "将 Entra ID（Azure AD）安全组映射到平台角色。登录时会根据组成员身份自动设置角色——除非 IT 主管理员在此手动设置。",

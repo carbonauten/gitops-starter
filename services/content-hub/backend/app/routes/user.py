@@ -129,7 +129,7 @@ def get_users(
 def create_user(
     payload: UserCreate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_it_master),
 ) -> dict:
     if payload.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
@@ -142,6 +142,14 @@ def create_user(
         department_id=payload.department_id,
         can_manage_shop=payload.can_manage_shop,
     )
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="created",
+        actor=admin,
+        details={"email": user.email, "role": user.role, "can_manage_shop": user.can_manage_shop},
+    )
     return {"user": enrich_user_session(db, user)}
 
 
@@ -150,11 +158,21 @@ def set_user_role(
     user_id: str,
     payload: RoleUpdate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_it_master),
 ) -> dict:
     if payload.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
+    previous = db.get(UserAccount, user_id)
+    previous_role = previous.role if previous else None
     user = update_user_role(db, user_id, payload.role)
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="role_changed",
+        actor=admin,
+        details={"email": user.email, "from_role": previous_role, "to_role": user.role},
+    )
     return {"user": enrich_user_session(db, user)}
 
 
@@ -163,9 +181,19 @@ def set_user_shop_access(
     user_id: str,
     payload: ShopAccessUpdate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_it_master),
 ) -> dict:
+    previous = db.get(UserAccount, user_id)
+    previous_flag = previous.can_manage_shop if previous else None
     user = update_user_shop_access(db, user_id, payload.can_manage_shop)
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="shop_access_changed",
+        actor=admin,
+        details={"email": user.email, "from": previous_flag, "to": user.can_manage_shop},
+    )
     return {"user": enrich_user_session(db, user)}
 
 
@@ -174,9 +202,19 @@ def set_user_active(
     user_id: str,
     payload: ActiveUpdate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_it_master),
 ) -> dict:
+    previous = db.get(UserAccount, user_id)
+    previous_active = previous.is_active if previous else None
     user = update_user_active(db, user_id, payload.is_active)
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="active_changed",
+        actor=admin,
+        details={"email": user.email, "from": previous_active, "to": user.is_active},
+    )
     return {"user": enrich_user_session(db, user)}
 
 
@@ -185,9 +223,19 @@ def set_user_department(
     user_id: str,
     payload: DepartmentUpdate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_it_master),
 ) -> dict:
+    previous = db.get(UserAccount, user_id)
+    previous_department = previous.department_id if previous else None
     user = update_user_department(db, user_id, payload.department_id)
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="department_changed",
+        actor=admin,
+        details={"email": user.email, "from": previous_department, "to": user.department_id},
+    )
     return {"user": enrich_user_session(db, user)}
 
 
@@ -196,9 +244,17 @@ def set_user_password(
     user_id: str,
     payload: PasswordUpdate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_it_master),
 ) -> dict:
     user = update_user_password(db, user_id, payload.password)
+    log_audit(
+        db,
+        entity_type="user",
+        entity_id=user.id,
+        action="password_reset",
+        actor=admin,
+        details={"email": user.email},
+    )
     return {"user": enrich_user_session(db, user)}
 
 
