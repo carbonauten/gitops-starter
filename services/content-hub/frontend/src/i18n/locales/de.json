@@ -579,6 +579,17 @@
     "newWriter": "Writer (.odt)",
     "newCalc": "Calc (.ods)",
     "newImpress": "Impress (.odp)",
+    "templateLabel": "Vorlage",
+    "createSubmit": "Erstellen",
+    "templates": {
+      "blank": "Leer",
+      "letter": "Brief",
+      "meeting_notes": "Besprechungsnotizen",
+      "budget": "Budget",
+      "project_tracker": "Projekt-Tracker",
+      "pitch": "Pitch",
+      "status_update": "Status-Update"
+    },
     "createNeedsEditor": "Zum Anlegen brauchen Sie Editor-Rechte.",
     "manageInFiles": "In Dateien verwalten",
     "existingTitle": "Bestehende Dokumente",

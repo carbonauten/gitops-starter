@@ -104,7 +104,65 @@ def libreoffice_status(settings: Settings | None = None) -> dict[str, Any]:
                 "mime": "application/vnd.oasis.opendocument.presentation",
             },
         ],
+        "templates": {kind: list(templates.keys()) for kind, templates in TEMPLATES.items()},
     }
+
+
+# Starter content per (kind, template id). "blank" (None) keeps the previous
+# minimal-empty-document behaviour. "{title}" in a string is replaced with the
+# document's own title at creation time.
+TEMPLATES: dict[DocKind, dict[str, Any]] = {
+    "writer": {
+        "blank": None,
+        "letter": [
+            ("h", "{title}"),
+            ("p", "Datum: "),
+            ("p", ""),
+            ("p", "Sehr geehrte Damen und Herren,"),
+            ("p", ""),
+            ("p", ""),
+            ("p", ""),
+            ("p", "Mit freundlichen Grüßen"),
+        ],
+        "meeting_notes": [
+            ("h", "{title}"),
+            ("h", "Teilnehmer"),
+            ("p", ""),
+            ("h", "Agenda"),
+            ("p", ""),
+            ("h", "Notizen"),
+            ("p", ""),
+            ("h", "Nächste Schritte"),
+            ("p", ""),
+        ],
+    },
+    "calc": {
+        "blank": None,
+        "budget": [
+            ["Position", "Betrag", "Datum"],
+            ["", "", ""],
+            ["", "", ""],
+            ["", "", ""],
+        ],
+        "project_tracker": [
+            ["Aufgabe", "Verantwortlich", "Status", "Frist"],
+            ["", "", "", ""],
+            ["", "", "", ""],
+            ["", "", "", ""],
+        ],
+    },
+    "impress": {
+        "blank": None,
+        "pitch": [
+            {"title": "{title}", "bullets": ["Untertitel / Autor"]},
+            {"title": "Agenda", "bullets": ["Problem", "Lösung", "Markt", "Nächste Schritte"]},
+        ],
+        "status_update": [
+            {"title": "{title}", "bullets": []},
+            {"title": "Status", "bullets": ["Erledigt", "In Arbeit", "Blockiert"]},
+        ],
+    },
+}
 
 
 def _odf_package(mimetype: str, files: dict[str, str]) -> bytes:
@@ -144,71 +202,131 @@ def _meta(title: str) -> str:
 """
 
 
-def build_blank_odf(kind: DocKind, *, title: str) -> tuple[bytes, str, str]:
-    """Return (bytes, filename_ext, content_type) for a minimal blank LibreOffice document."""
+def _render(text: str, *, title: str) -> str:
+    return text.format(title=title) if "{title}" in text else text
+
+
+def _writer_body(spec: list[tuple[str, str]] | None, *, title: str) -> str:
+    if not spec:
+        return "<text:p/>"
+    parts = []
+    for style, text in spec:
+        safe = escape(_render(text, title=title))
+        if style == "h":
+            parts.append(f'<text:h text:style-name="Heading1" text:outline-level="1">{safe}</text:h>')
+        else:
+            parts.append(f"<text:p>{safe}</text:p>" if safe else "<text:p/>")
+    return "".join(parts)
+
+
+def _calc_body(spec: list[list[str]] | None) -> str:
+    if not spec:
+        return "<table:table-column/><table:table-row><table:table-cell><text:p/></table:table-cell></table:table-row>"
+    columns = f'<table:table-column table:number-columns-repeated="{len(spec[0])}"/>'
+    rows = []
+    for row_index, row in enumerate(spec):
+        cells = []
+        for cell in row:
+            style_attr = ' text:style-name="Heading1"' if row_index == 0 else ""
+            cells.append(f'<table:table-cell office:value-type="string"><text:p{style_attr}>{escape(cell)}</text:p></table:table-cell>')
+        rows.append(f"<table:table-row>{''.join(cells)}</table:table-row>")
+    return columns + "".join(rows)
+
+
+def _impress_body(spec: list[dict[str, Any]] | None, *, title: str) -> str:
+    if not spec:
+        return (
+            '<draw:page draw:name="page1">'
+            '<draw:frame svg:width="16cm" svg:height="2cm" svg:x="2cm" svg:y="1cm">'
+            "<draw:text-box><text:p/></draw:text-box></draw:frame></draw:page>"
+        )
+    pages = []
+    for index, slide in enumerate(spec, start=1):
+        safe_title = escape(_render(slide.get("title", ""), title=title))
+        bullets = "".join(f"<text:p>{escape(b)}</text:p>" for b in slide.get("bullets", [])) or "<text:p/>"
+        pages.append(
+            f'<draw:page draw:name="page{index}">'
+            f'<draw:frame svg:width="22cm" svg:height="3cm" svg:x="2cm" svg:y="1cm">'
+            f'<draw:text-box><text:p text:style-name="Heading1">{safe_title}</text:p></draw:text-box></draw:frame>'
+            f'<draw:frame svg:width="22cm" svg:height="10cm" svg:x="2cm" svg:y="4.5cm">'
+            f"<draw:text-box>{bullets}</draw:text-box></draw:frame></draw:page>"
+        )
+    return "".join(pages)
+
+
+def _styles_xml() -> str:
+    # Minimal bold/larger-font "Heading1" paragraph style, shared by every
+    # kind, so template headings/titles read as distinct from body text even
+    # though this isn't a full ODF style sheet.
+    return """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+ xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3">
+ <office:styles>
+  <style:style style:name="Heading1" style:family="paragraph">
+   <style:text-properties fo:font-weight="bold" fo:font-size="16pt"/>
+  </style:style>
+ </office:styles>
+ <office:automatic-styles/><office:master-styles/>
+</office:document-styles>
+"""
+
+
+def build_blank_odf(kind: DocKind, *, title: str, template: str = "blank") -> tuple[bytes, str, str]:
+    """Return (bytes, filename_ext, content_type) for a new LibreOffice document.
+
+    template picks starter content from TEMPLATES; "blank" (or an unknown id)
+    falls back to the original minimal-empty-document behaviour.
+    """
     safe_title = (title or "Untitled").strip() or "Untitled"
+    spec = TEMPLATES.get(kind, {}).get(template)
+
     if kind == "writer":
         mimetype = "application/vnd.oasis.opendocument.text"
         ext = ".odt"
-        content = """<?xml version="1.0" encoding="UTF-8"?>
+        body = _writer_body(spec, title=safe_title)
+        content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
- <office:body><office:text><text:p/></office:text></office:body>
+ <office:body><office:text>{body}</office:text></office:body>
 </office:document-content>
-"""
-        styles = """<?xml version="1.0" encoding="UTF-8"?>
-<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3">
- <office:styles/><office:automatic-styles/><office:master-styles/>
-</office:document-styles>
 """
     elif kind == "calc":
         mimetype = "application/vnd.oasis.opendocument.spreadsheet"
         ext = ".ods"
-        content = """<?xml version="1.0" encoding="UTF-8"?>
+        body = _calc_body(spec)
+        content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
  <office:body><office:spreadsheet>
   <table:table table:name="Sheet1">
-   <table:table-column/><table:table-row><table:table-cell><text:p/></table:table-cell></table:table-row>
+   {body}
   </table:table>
  </office:spreadsheet></office:body>
 </office:document-content>
 """
-        styles = """<?xml version="1.0" encoding="UTF-8"?>
-<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3">
- <office:styles/><office:automatic-styles/><office:master-styles/>
-</office:document-styles>
-"""
     else:
         mimetype = "application/vnd.oasis.opendocument.presentation"
         ext = ".odp"
-        content = """<?xml version="1.0" encoding="UTF-8"?>
+        body = _impress_body(spec, title=safe_title)
+        content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
  xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
  <office:body><office:presentation>
-  <draw:page draw:name="page1">
-   <draw:frame svg:width="16cm" svg:height="2cm" svg:x="2cm" svg:y="1cm">
-    <draw:text-box><text:p/></draw:text-box>
-   </draw:frame>
-  </draw:page>
+  {body}
  </office:presentation></office:body>
 </office:document-content>
-"""
-        styles = """<?xml version="1.0" encoding="UTF-8"?>
-<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3">
- <office:styles/><office:automatic-styles/><office:master-styles/>
-</office:document-styles>
 """
 
     payload = _odf_package(
         mimetype,
         {
             "content.xml": content,
-            "styles.xml": styles,
+            "styles.xml": _styles_xml(),
             "meta.xml": _meta(safe_title),
             "META-INF/manifest.xml": _manifest(
                 [

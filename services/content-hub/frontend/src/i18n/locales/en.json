@@ -475,6 +475,17 @@
     "newWriter": "Writer (.odt)",
     "newCalc": "Calc (.ods)",
     "newImpress": "Impress (.odp)",
+    "templateLabel": "Template",
+    "createSubmit": "Create",
+    "templates": {
+      "blank": "Blank",
+      "letter": "Letter",
+      "meeting_notes": "Meeting notes",
+      "budget": "Budget",
+      "project_tracker": "Project tracker",
+      "pitch": "Pitch",
+      "status_update": "Status update"
+    },
     "createNeedsEditor": "Editor rights are required to create documents.",
     "manageInFiles": "Manage in Files",
     "existingTitle": "Existing documents",

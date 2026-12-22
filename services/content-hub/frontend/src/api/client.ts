@@ -1410,6 +1410,7 @@ export type LibreOfficeInfo = {
   download_version: string;
   downloads: LibreOfficeDownload[];
   apps: Array<{ id: string; name: string; extension: string; mime: string }>;
+  templates: Record<"writer" | "calc" | "impress", string[]>;
 };
 
 export async function fetchLibreOfficeInfo(): Promise<LibreOfficeInfo> {
@@ -1419,6 +1420,7 @@ export async function fetchLibreOfficeInfo(): Promise<LibreOfficeInfo> {
 export async function createLibreOfficeDocument(payload: {
   kind: "writer" | "calc" | "impress";
   title?: string;
+  template?: string;
   folder?: string;
   folder_id?: string | null;
   open_editor?: boolean;
