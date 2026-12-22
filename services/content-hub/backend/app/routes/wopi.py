@@ -59,10 +59,17 @@ async def wopi_put_file(
     request: Request,
     db: Session = Depends(get_db),
 ) -> Response:
-    _require_token(request, file_id)
+    payload = _require_token(request, file_id)
     content = await request.body()
     provided_lock = request.headers.get("X-WOPI-Lock", "")
-    status_code = put_file(db, file_id=file_id, content=content, provided_lock=provided_lock)
+    status_code = put_file(
+        db,
+        file_id=file_id,
+        content=content,
+        provided_lock=provided_lock,
+        user_id=payload.get("user_id") or "",
+        user_name=payload.get("user_name") or "",
+    )
     return JSONResponse({}, status_code=status_code)
 
 

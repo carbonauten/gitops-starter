@@ -1380,6 +1380,37 @@ export function fileDownloadUrl(id: string): string {
   return `/api/files/${id}/download`;
 }
 
+export type FileVersion = {
+  id: string;
+  file_id: string;
+  version_number: number;
+  size_bytes: number;
+  original_name: string;
+  content_type: string;
+  changed_by_id: string;
+  changed_by_name: string;
+  created_at: string;
+};
+
+export async function fetchFileVersions(fileId: string): Promise<FileVersion[]> {
+  const payload = await request<{ versions: FileVersion[] }>(`/api/files/${fileId}/versions`);
+  return payload.versions;
+}
+
+export function fileVersionDownloadUrl(fileId: string, versionId: string): string {
+  return `/api/files/${fileId}/versions/${versionId}/download`;
+}
+
+export async function restoreFileVersion(
+  fileId: string,
+  versionId: string,
+): Promise<{ ok: boolean; restored_version: number }> {
+  return request<{ ok: boolean; restored_version: number }>(
+    `/api/files/${fileId}/versions/${versionId}/restore`,
+    { method: "POST" },
+  );
+}
+
 export type OfficeSession = {
   source: "platform" | "sharepoint" | "onedrive";
   item_id: string;

@@ -91,3 +91,124 @@ def test_upload_master_stores_content_in_postgres(it_auth_client):
 
     delete = it_auth_client.delete(f"/api/files/{file_id}")
     assert delete.status_code == 204
+
+
+def test_file_versions_are_recorded_on_wopi_saves_and_listed(auth_client):
+    from app.database import _SessionLocal
+    from app.wopi_service import mint_wopi_token
+
+    payload = BytesIO(b"first draft")
+    upload = auth_client.post(
+        "/api/files/upload",
+        files={"upload": ("letter.docx", payload, "application/octet-stream")},
+    )
+    file_id = upload.json()["file"]["id"]
+
+    token = mint_wopi_token(file_id, user_id="u1", user_name="Mike")
+    auth_client.post(
+        f"/wopi/files/{file_id}/contents",
+        params={"access_token": token},
+        content=b"second draft",
+    )
+    auth_client.post(
+        f"/wopi/files/{file_id}/contents",
+        params={"access_token": token},
+        content=b"third draft",
+    )
+
+    listing = auth_client.get(f"/api/files/{file_id}/versions")
+    assert listing.status_code == 200
+    versions = listing.json()["versions"]
+    assert [v["version_number"] for v in versions] == [2, 1]
+    assert versions[0]["changed_by_name"] == "Mike"
+
+    db = _SessionLocal()
+    try:
+        from app.database import FileAsset
+
+        file_asset = db.get(FileAsset, file_id)
+        assert file_asset.content is None or file_asset.size_bytes == len(b"third draft")
+    finally:
+        db.close()
+
+
+def test_file_version_download_returns_superseded_content(auth_client):
+    from app.wopi_service import mint_wopi_token
+
+    upload = auth_client.post(
+        "/api/files/upload",
+        files={"upload": ("notes.txt", BytesIO(b"v1 text"), "text/plain")},
+    )
+    file_id = upload.json()["file"]["id"]
+    token = mint_wopi_token(file_id, user_id="u1", user_name="Mike")
+    auth_client.post(f"/wopi/files/{file_id}/contents", params={"access_token": token}, content=b"v2 text")
+
+    versions = auth_client.get(f"/api/files/{file_id}/versions").json()["versions"]
+    version_id = versions[0]["id"]
+
+    download = auth_client.get(f"/api/files/{file_id}/versions/{version_id}/download")
+    assert download.status_code == 200
+    assert download.content == b"v1 text"
+
+
+def test_restore_file_version_requires_editor(viewer_auth_client):
+    from app.database import FileAsset, FileVersion, _SessionLocal
+    from app.storage import save_upload
+
+    db = _SessionLocal()
+    try:
+        stored_name, storage_path, _ = save_upload(b"v2 text", "notes.txt")
+        file_asset = FileAsset(
+            original_name="notes.txt",
+            stored_name=stored_name,
+            content_type="text/plain",
+            size_bytes=len(b"v2 text"),
+            storage_path=storage_path,
+            uploaded_by_id="user-1",
+            uploaded_by_name="Mike",
+        )
+        db.add(file_asset)
+        db.commit()
+        db.refresh(file_asset)
+
+        version = FileVersion(
+            file_id=file_asset.id,
+            version_number=1,
+            content=b"v1 text",
+            size_bytes=len(b"v1 text"),
+            original_name="notes.txt",
+            content_type="text/plain",
+        )
+        db.add(version)
+        db.commit()
+        db.refresh(version)
+        file_id, version_id = file_asset.id, version.id
+    finally:
+        db.close()
+
+    blocked = viewer_auth_client.post(f"/api/files/{file_id}/versions/{version_id}/restore")
+    assert blocked.status_code == 403
+
+
+def test_restore_file_version_roundtrip(auth_client):
+    from app.wopi_service import mint_wopi_token
+
+    upload = auth_client.post(
+        "/api/files/upload",
+        files={"upload": ("notes.txt", BytesIO(b"v1 text"), "text/plain")},
+    )
+    file_id = upload.json()["file"]["id"]
+    token = mint_wopi_token(file_id, user_id="u1", user_name="Mike")
+    auth_client.post(f"/wopi/files/{file_id}/contents", params={"access_token": token}, content=b"v2 text")
+    version_id = auth_client.get(f"/api/files/{file_id}/versions").json()["versions"][0]["id"]
+
+    restored = auth_client.post(f"/api/files/{file_id}/versions/{version_id}/restore")
+    assert restored.status_code == 200
+    assert restored.json()["restored_version"] == 1
+
+    download = auth_client.get(f"/api/files/{file_id}/download")
+    assert download.content == b"v1 text"
+
+    # Restoring kept the pre-restore state ("v2 text") as a new version too.
+    versions_after = auth_client.get(f"/api/files/{file_id}/versions").json()["versions"]
+    assert len(versions_after) == 2

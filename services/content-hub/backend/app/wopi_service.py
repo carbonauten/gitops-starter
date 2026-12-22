@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
 from .database import FileAsset
+from .file_version_service import record_file_version
 from .office_embed_service import is_office_filename
 from .storage import overwrite_upload, read_upload
 
@@ -170,7 +171,15 @@ def unlock(file_id: str, *, expected_lock: str) -> tuple[int, str]:
     return 200, ""
 
 
-def put_file(db: Session, *, file_id: str, content: bytes, provided_lock: str) -> int:
+def put_file(
+    db: Session,
+    *,
+    file_id: str,
+    content: bytes,
+    provided_lock: str,
+    user_id: str = "",
+    user_name: str = "",
+) -> int:
     """Returns the HTTP status code to send back (200 ok, 409 lock conflict)."""
     existing = _active_lock(file_id)
     # No active lock and no lock header is fine (Collabora allows unlocked
@@ -178,5 +187,13 @@ def put_file(db: Session, *, file_id: str, content: bytes, provided_lock: str) -
     if existing and existing != provided_lock:
         return 409
     file_asset = _get_file_or_404(db, file_id)
+    old_content = _read_content(file_asset)
+    record_file_version(
+        db,
+        file_asset=file_asset,
+        content=old_content,
+        changed_by_id=user_id,
+        changed_by_name=user_name,
+    )
     _write_content(db, file_asset, content)
     return 200
