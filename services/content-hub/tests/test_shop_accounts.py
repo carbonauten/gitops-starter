@@ -134,8 +134,8 @@ def test_employee_shop_access_toggle(it_auth_client):
     assert user["can_manage_shop"] is False
 
     enabled = it_auth_client.patch(
-        f"/api/user/users/{user['db_id']}/shop-access",
-        json={"can_manage_shop": True},
+        f"/api/user/users/{user['db_id']}/permissions/shop-access",
+        json={"enabled": True},
     )
     assert enabled.status_code == 200
     assert enabled.json()["user"]["can_manage_shop"] is True

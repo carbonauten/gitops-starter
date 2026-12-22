@@ -17,17 +17,18 @@ import {
   revokeInvite,
   updateDepartment,
   updateUserActive,
-  updateUserCertApproval,
   updateUserDepartment,
   updateUserPassword,
+  updateUserPermissionFlag,
   updateUserRole,
-  updateUserShopAccess,
   type Department,
   type EntraGroupMapping,
   type M365Group,
+  type PermissionFlagSlug,
   type User,
   type UserInvite,
 } from "../api/client";
+import { UserPermissionsModal } from "../components/UserPermissionsModal";
 
 const ROLES: User["role"][] = ["it_master", "editor", "engineering", "viewer"];
 
@@ -67,6 +68,7 @@ export function UsersAdminPage() {
   const [inviteDepartmentId, setInviteDepartmentId] = useState("");
   const [lastInviteLink, setLastInviteLink] = useState("");
   const [inviteNotice, setInviteNotice] = useState("");
+  const [permissionsUserId, setPermissionsUserId] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
@@ -174,22 +176,10 @@ export function UsersAdminPage() {
     }
   }
 
-  async function handleShopAccessChange(user: User, canManageShopFlag: boolean) {
+  async function handlePermissionFlagChange(user: User, flag: PermissionFlagSlug, enabled: boolean) {
     setBusyId(user.db_id);
     try {
-      await updateUserShopAccess(user.db_id, canManageShopFlag);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.error"));
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleCertApprovalChange(user: User, canApproveCertificatesFlag: boolean) {
-    setBusyId(user.db_id);
-    try {
-      await updateUserCertApproval(user.db_id, canApproveCertificatesFlag);
+      await updateUserPermissionFlag(user.db_id, flag, enabled);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -504,8 +494,7 @@ export function UsersAdminPage() {
                 <th>{t("users.columns.email")}</th>
                 <th>{t("users.columns.department")}</th>
                 <th>{t("users.columns.role")}</th>
-                <th>{t("users.columns.shopAccess")}</th>
-                <th>{t("users.columns.certApproval")}</th>
+                <th>{t("users.columns.permissions")}</th>
                 <th>{t("users.columns.platformAccess")}</th>
                 <th>{t("users.columns.lastLogin")}</th>
                 <th>{t("departments.columns.actions")}</th>
@@ -563,34 +552,14 @@ export function UsersAdminPage() {
                       ) : null}
                     </td>
                     <td>
-                      <label className="access-toggle">
-                        <input
-                          type="checkbox"
-                          checked={locked || Boolean(user.can_manage_shop)}
-                          disabled={locked || isBusy}
-                          onChange={(event) => void handleShopAccessChange(user, event.target.checked)}
-                        />
-                        <span>
-                          {locked || user.can_manage_shop
-                            ? t("users.shopAccess.on")
-                            : t("users.shopAccess.off")}
-                        </span>
-                      </label>
-                    </td>
-                    <td>
-                      <label className="access-toggle">
-                        <input
-                          type="checkbox"
-                          checked={locked || Boolean(user.can_approve_certificates)}
-                          disabled={locked || isBusy}
-                          onChange={(event) => void handleCertApprovalChange(user, event.target.checked)}
-                        />
-                        <span>
-                          {locked || user.can_approve_certificates
-                            ? t("users.certApproval.on")
-                            : t("users.certApproval.off")}
-                        </span>
-                      </label>
+                      <button
+                        type="button"
+                        className="ghost-button"
+                        disabled={isBusy}
+                        onClick={() => setPermissionsUserId(user.db_id)}
+                      >
+                        {locked ? t("users.permissions.all") : t("users.permissions.open")}
+                      </button>
                     </td>
                     <td>
                       <label className="access-toggle">
@@ -922,6 +891,21 @@ export function UsersAdminPage() {
             <p className="muted">{t("users.groups.empty")}</p>
           )}
         </>
+      ) : null}
+
+      {permissionsUserId ? (
+        (() => {
+          const permissionsUser = users.find((candidate) => candidate.db_id === permissionsUserId);
+          if (!permissionsUser) return null;
+          return (
+            <UserPermissionsModal
+              user={permissionsUser}
+              busy={busyId === permissionsUser.db_id}
+              onToggle={(flag, enabled) => void handlePermissionFlagChange(permissionsUser, flag, enabled)}
+              onClose={() => setPermissionsUserId(null)}
+            />
+          );
+        })()
       ) : null}
     </section>
   );

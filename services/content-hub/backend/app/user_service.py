@@ -16,13 +16,34 @@ from .roles import (
     ALL_ROLES,
     ROLE_EDITOR,
     ROLE_IT_MASTER,
-    can_approve_certificate_renewal as role_can_approve_certificates,
-    can_manage_shop as role_can_manage_shop,
+    can_approve_certificate_renewal,
+    can_approve_content,
+    can_manage_devices,
+    can_manage_employees,
+    can_manage_imap,
+    can_manage_m365,
+    can_manage_mail_server,
+    can_manage_shop,
+    can_view_audit_log,
 )
 
 ROLE_SOURCE_MANUAL = "manual"  # set explicitly by an IT master (UI, invite, direct create) — blocks group sync
 ROLE_SOURCE_DEFAULT = "default"  # fell back to IT_ADMIN_EMAILS / default_user_role at first login
 ROLE_SOURCE_ENTRA_GROUP = "entra_group"  # currently driven by Entra group membership
+
+# Delegable admin-permission flags: (UserAccount column, roles.py effective-value helper).
+# IT masters always have every one of these; other roles need the matching flag set.
+PERMISSION_FLAGS: tuple[tuple[str, object], ...] = (
+    ("can_manage_shop", can_manage_shop),
+    ("can_approve_certificates", can_approve_certificate_renewal),
+    ("can_approve_articles", can_approve_content),
+    ("can_manage_employees", can_manage_employees),
+    ("can_manage_m365", can_manage_m365),
+    ("can_manage_mail_server", can_manage_mail_server),
+    ("can_manage_imap", can_manage_imap),
+    ("can_manage_devices", can_manage_devices),
+    ("can_view_audit_log", can_view_audit_log),
+)
 
 
 def sync_master_role_from_env(db: Session, user: UserAccount) -> UserAccount:
@@ -59,10 +80,8 @@ def resolve_role_for_email(email: str, settings: Settings | None = None) -> str:
 
 
 def user_to_session(user: UserAccount, department: Department | None = None) -> dict:
-    shop_access = role_can_manage_shop(user.role, getattr(user, "can_manage_shop", False))
-    cert_approval = role_can_approve_certificates(user.role, getattr(user, "can_approve_certificates", False))
     is_env_locked = user.email.lower() in get_settings().it_admin_emails_list
-    return {
+    session = {
         "id": user.entra_id,
         "db_id": user.id,
         "name": user.name,
@@ -73,11 +92,12 @@ def user_to_session(user: UserAccount, department: Department | None = None) -> 
         "department_name": department.name if department else None,
         "language": user.language,
         "is_active": user.is_active,
-        "can_manage_shop": shop_access,
-        "can_approve_certificates": cert_approval,
         "is_env_locked": is_env_locked,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
     }
+    for field, effective in PERMISSION_FLAGS:
+        session[field] = effective(user.role, getattr(user, field, False))
+    return session
 
 
 def enrich_user_session(db: Session, user: UserAccount) -> dict:
@@ -186,8 +206,7 @@ def ensure_initial_admin(db: Session) -> None:
             password_hash=password_hash,
             language=settings.default_language,
             is_active=True,
-            can_manage_shop=True,
-            can_approve_certificates=True,
+            **{field: True for field, _ in PERMISSION_FLAGS},
             last_login_at=datetime.now(timezone.utc),
         )
         db.add(user)
@@ -197,8 +216,8 @@ def ensure_initial_admin(db: Session) -> None:
         user.is_active = True
         sync_master_role_from_env(db, user)
         if user.role == ROLE_IT_MASTER:
-            user.can_manage_shop = True
-            user.can_approve_certificates = True
+            for field, _ in PERMISSION_FLAGS:
+                setattr(user, field, True)
 
     db.commit()
 
@@ -211,8 +230,7 @@ def create_user_account(
     password: str,
     role: str,
     department_id: str | None = None,
-    can_manage_shop: bool = False,
-    can_approve_certificates: bool = False,
+    permission_flags: dict[str, bool] | None = None,
 ) -> UserAccount:
     if role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
@@ -231,6 +249,7 @@ def create_user_account(
 
     resolved_role = role if normalized_email not in get_settings().it_admin_emails_list else ROLE_IT_MASTER
     is_it_master = resolved_role == ROLE_IT_MASTER
+    permission_flags = permission_flags or {}
     user = UserAccount(
         entra_id=f"local-{uuid4()}",
         email=normalized_email,
@@ -241,8 +260,10 @@ def create_user_account(
         password_hash=hash_password(password),
         language=get_settings().default_language,
         is_active=True,
-        can_manage_shop=True if is_it_master else bool(can_manage_shop),
-        can_approve_certificates=True if is_it_master else bool(can_approve_certificates),
+        **{
+            field: True if is_it_master else bool(permission_flags.get(field, False))
+            for field, _ in PERMISSION_FLAGS
+        },
     )
     db.add(user)
     db.commit()
@@ -250,12 +271,13 @@ def create_user_account(
     return user
 
 
-def update_user_password(db: Session, user_id: str, password: str) -> UserAccount:
+def update_user_password(db: Session, user_id: str, password: str, *, actor_role: str) -> UserAccount:
     if len(password) < 8:
         raise HTTPException(status_code=422, detail="validation")
     user = db.get(UserAccount, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="not_found")
+    _forbid_non_it_master_targeting_it_master(user, actor_role)
     user.password_hash = hash_password(password)
     db.commit()
     db.refresh(user)
@@ -270,28 +292,41 @@ def list_users(db: Session) -> list[UserAccount]:
     return list(db.scalars(select(UserAccount).order_by(UserAccount.name.asc())).all())
 
 
-def update_user_role(db: Session, user_id: str, role: str) -> UserAccount:
+def _forbid_non_it_master_targeting_it_master(user: UserAccount, actor_role: str) -> None:
+    # A delegated admin flag (e.g. can_manage_employees) lets a non-IT-master
+    # manage other users, but never an actual IT master's account - otherwise
+    # they could demote, deactivate, or password-reset their way into full
+    # control. Only an IT master may touch another IT master's account.
+    if user.role == ROLE_IT_MASTER and actor_role != ROLE_IT_MASTER:
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def update_user_role(db: Session, user_id: str, role: str, *, actor_role: str) -> UserAccount:
     if role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
+    if role == ROLE_IT_MASTER and actor_role != ROLE_IT_MASTER:
+        raise HTTPException(status_code=403, detail="forbidden")
     user = db.get(UserAccount, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="not_found")
+    _forbid_non_it_master_targeting_it_master(user, actor_role)
     if role != ROLE_IT_MASTER and user.email.lower() in get_settings().it_admin_emails_list:
         raise HTTPException(status_code=400, detail="it_role_locked")
     user.role = role
     user.role_source = ROLE_SOURCE_MANUAL
     if role == ROLE_IT_MASTER:
-        user.can_manage_shop = True
-        user.can_approve_certificates = True
+        for field, _ in PERMISSION_FLAGS:
+            setattr(user, field, True)
     db.commit()
     db.refresh(user)
     return user
 
 
-def update_user_active(db: Session, user_id: str, is_active: bool) -> UserAccount:
+def update_user_active(db: Session, user_id: str, is_active: bool, *, actor_role: str) -> UserAccount:
     user = db.get(UserAccount, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="not_found")
+    _forbid_non_it_master_targeting_it_master(user, actor_role)
     if not is_active and user.email.lower() in get_settings().it_admin_emails_list:
         raise HTTPException(status_code=400, detail="it_account_locked")
     user.is_active = is_active
@@ -300,10 +335,13 @@ def update_user_active(db: Session, user_id: str, is_active: bool) -> UserAccoun
     return user
 
 
-def update_user_department(db: Session, user_id: str, department_id: str | None) -> UserAccount:
+def update_user_department(
+    db: Session, user_id: str, department_id: str | None, *, actor_role: str
+) -> UserAccount:
     user = db.get(UserAccount, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="not_found")
+    _forbid_non_it_master_targeting_it_master(user, actor_role)
     if department_id:
         department = db.get(Department, department_id)
         if not department or not department.is_active:
@@ -314,27 +352,22 @@ def update_user_department(db: Session, user_id: str, department_id: str | None)
     return user
 
 
-def update_user_shop_access(db: Session, user_id: str, can_manage_shop_flag: bool) -> UserAccount:
+PERMISSION_FLAG_FIELDS = tuple(field for field, _ in PERMISSION_FLAGS)
+
+
+def update_user_permission_flag(
+    db: Session, user_id: str, field: str, flag: bool, *, actor_role: str
+) -> UserAccount:
+    if field not in PERMISSION_FLAG_FIELDS:
+        raise HTTPException(status_code=422, detail="validation")
     user = db.get(UserAccount, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="not_found")
+    _forbid_non_it_master_targeting_it_master(user, actor_role)
     if user.role == ROLE_IT_MASTER:
-        user.can_manage_shop = True
+        setattr(user, field, True)
     else:
-        user.can_manage_shop = bool(can_manage_shop_flag)
-    db.commit()
-    db.refresh(user)
-    return user
-
-
-def update_user_cert_approval(db: Session, user_id: str, can_approve_certificates_flag: bool) -> UserAccount:
-    user = db.get(UserAccount, user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="not_found")
-    if user.role == ROLE_IT_MASTER:
-        user.can_approve_certificates = True
-    else:
-        user.can_approve_certificates = bool(can_approve_certificates_flag)
+        setattr(user, field, bool(flag))
     db.commit()
     db.refresh(user)
     return user

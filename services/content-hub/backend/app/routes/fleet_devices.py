@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..dependencies import require_it_master
+from ..dependencies import require_device_manager
 from ..fleet_service import FleetApiError, FleetConfigError, get_device, list_devices
 
 router = APIRouter(prefix="/api/fleet-devices", tags=["fleet-devices"])
 
 
 @router.get("")
-def get_fleet_devices(_user: dict = Depends(require_it_master)) -> dict:
+def get_fleet_devices(_user: dict = Depends(require_device_manager)) -> dict:
     try:
         devices = list_devices()
     except FleetConfigError as exc:
@@ -20,7 +20,7 @@ def get_fleet_devices(_user: dict = Depends(require_it_master)) -> dict:
 
 
 @router.get("/{device_id}")
-def get_fleet_device(device_id: int, _user: dict = Depends(require_it_master)) -> dict:
+def get_fleet_device(device_id: int, _user: dict = Depends(require_device_manager)) -> dict:
     try:
         device = get_device(device_id)
     except FleetConfigError as exc:

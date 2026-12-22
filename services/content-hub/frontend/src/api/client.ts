@@ -11,6 +11,13 @@ export type User = {
   is_active: boolean;
   can_manage_shop?: boolean;
   can_approve_certificates?: boolean;
+  can_approve_articles?: boolean;
+  can_manage_employees?: boolean;
+  can_manage_m365?: boolean;
+  can_manage_mail_server?: boolean;
+  can_manage_imap?: boolean;
+  can_manage_devices?: boolean;
+  can_view_audit_log?: boolean;
   is_env_locked?: boolean;
   last_login_at?: string | null;
 };
@@ -60,16 +67,23 @@ export function canEditContent(role: User["role"]): boolean {
   return role === "it_master" || role === "editor" || role === "engineering";
 }
 
-export function canApproveContent(role: User["role"]): boolean {
-  return role === "it_master";
+function roleOrFlag<K extends keyof User>(
+  user: Pick<User, "role" | K> | null | undefined,
+  flagKey: K,
+): boolean {
+  if (!user) return false;
+  if (user.role === "it_master") return true;
+  return Boolean(user[flagKey]);
+}
+
+export function canApproveContent(user: Pick<User, "role" | "can_approve_articles"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_approve_articles");
 }
 
 export function canApproveCertificates(
   user: Pick<User, "role" | "can_approve_certificates"> | null | undefined,
 ): boolean {
-  if (!user) return false;
-  if (user.role === "it_master") return true;
-  return Boolean(user.can_approve_certificates);
+  return roleOrFlag(user, "can_approve_certificates");
 }
 
 export function canManageUsers(role: User["role"]): boolean {
@@ -81,9 +95,31 @@ export function canManageWordpress(role: User["role"]): boolean {
 }
 
 export function canManageShop(user: Pick<User, "role" | "can_manage_shop"> | null | undefined): boolean {
-  if (!user) return false;
-  if (user.role === "it_master") return true;
-  return Boolean(user.can_manage_shop);
+  return roleOrFlag(user, "can_manage_shop");
+}
+
+export function canManageEmployees(user: Pick<User, "role" | "can_manage_employees"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_manage_employees");
+}
+
+export function canManageM365(user: Pick<User, "role" | "can_manage_m365"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_manage_m365");
+}
+
+export function canManageMailServer(user: Pick<User, "role" | "can_manage_mail_server"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_manage_mail_server");
+}
+
+export function canManageImap(user: Pick<User, "role" | "can_manage_imap"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_manage_imap");
+}
+
+export function canManageDevices(user: Pick<User, "role" | "can_manage_devices"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_manage_devices");
+}
+
+export function canViewAuditLog(user: Pick<User, "role" | "can_view_audit_log"> | null | undefined): boolean {
+  return roleOrFlag(user, "can_view_audit_log");
 }
 
 export type Article = {
@@ -2476,18 +2512,25 @@ export async function updateUserActive(userId: string, isActive: boolean): Promi
   return payload.user;
 }
 
-export async function updateUserShopAccess(userId: string, canManageShopFlag: boolean): Promise<User> {
-  const payload = await request<{ user: User }>(`/api/user/users/${userId}/shop-access`, {
-    method: "PATCH",
-    body: JSON.stringify({ can_manage_shop: canManageShopFlag }),
-  });
-  return payload.user;
-}
+export type PermissionFlagSlug =
+  | "shop-access"
+  | "cert-approval"
+  | "article-approval"
+  | "employee-management"
+  | "m365-management"
+  | "mail-server-management"
+  | "imap-management"
+  | "device-management"
+  | "audit-log-access";
 
-export async function updateUserCertApproval(userId: string, canApproveCertificatesFlag: boolean): Promise<User> {
-  const payload = await request<{ user: User }>(`/api/user/users/${userId}/cert-approval`, {
+export async function updateUserPermissionFlag(
+  userId: string,
+  flag: PermissionFlagSlug,
+  enabled: boolean,
+): Promise<User> {
+  const payload = await request<{ user: User }>(`/api/user/users/${userId}/permissions/${flag}`, {
     method: "PATCH",
-    body: JSON.stringify({ can_approve_certificates: canApproveCertificatesFlag }),
+    body: JSON.stringify({ enabled }),
   });
   return payload.user;
 }

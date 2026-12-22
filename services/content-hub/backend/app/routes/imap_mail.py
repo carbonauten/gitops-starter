@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..ai_service import ai_configured, draft_email_reply, summarize_article, translate_email_body
 from ..audit_service import log_audit
 from ..database import get_db
-from ..dependencies import require_it_master
+from ..dependencies import require_imap_manager
 from ..imap_config_service import (
     create_imap_account,
     delete_imap_account,
@@ -98,7 +98,7 @@ class ImapReplyRequest(BaseModel):
 @router.get("/accounts")
 def get_accounts(
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     return {"accounts": list_imap_accounts(db)}
 
@@ -107,7 +107,7 @@ def get_accounts(
 def post_account(
     payload: ImapAccountCreate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
     # Fail fast with a clear, translated error (wrong host/port/password) instead
     # of only finding out once someone later opens the mailbox.
@@ -142,7 +142,7 @@ def put_account(
     account_id: str,
     payload: ImapAccountUpdate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
     existing = get_imap_account_row(db, account_id)
     # Same fail-fast test as on create, using the new password if one was
@@ -178,7 +178,7 @@ def put_account(
 def delete_account_route(
     account_id: str,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_imap_manager),
 ):
     delete_imap_account(db, account_id)
     log_audit(db, entity_type="imap_mail_account", entity_id=account_id, action="deleted", actor=user)
@@ -189,7 +189,7 @@ def delete_account_route(
 def get_folders_route(
     account_id: str,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     return {"folders": list_folders(creds=get_imap_credentials(db, account_id))}
 
@@ -205,7 +205,7 @@ def get_messages_route(
     date_to: str = "",
     unread_only: bool = False,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     creds = get_imap_credentials(db, account_id)
     # "all" is a sentinel on the existing single `folder` string param
@@ -234,7 +234,7 @@ def get_message_route(
     message_id: str,
     folder: str = "",
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     creds = get_imap_credentials(db, account_id)
     return {"message": get_message(creds=creds, message_id=message_id, folder=folder or None)}
@@ -247,7 +247,7 @@ def get_attachment_route(
     attachment_index: int,
     folder: str = "",
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> Response:
     creds = get_imap_credentials(db, account_id)
     content, filename, content_type = get_attachment(
@@ -270,7 +270,7 @@ def summarize_message_route(
     message_id: str,
     payload: ImapSummarizeRequest,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     if not ai_configured():
         raise HTTPException(status_code=503, detail="ai_not_configured")
@@ -293,7 +293,7 @@ def draft_reply_route(
     message_id: str,
     payload: ImapDraftReplyRequest,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     if not ai_configured():
         raise HTTPException(status_code=503, detail="ai_not_configured")
@@ -318,7 +318,7 @@ def translate_message_route(
     message_id: str,
     payload: ImapTranslateRequest,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_imap_manager),
 ) -> dict:
     if not ai_configured():
         raise HTTPException(status_code=503, detail="ai_not_configured")
@@ -340,7 +340,7 @@ def send_message_route(
     account_id: str,
     payload: ImapSendRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
     """Compose-new send, unrelated to any existing message. See
     reply_message_route below for replying to one with correct threading
@@ -365,7 +365,7 @@ def reply_message_route(
     message_id: str,
     payload: ImapReplyRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
     creds = get_imap_credentials(db, account_id)
     original = get_message(creds=creds, message_id=message_id, folder=payload.folder or None)

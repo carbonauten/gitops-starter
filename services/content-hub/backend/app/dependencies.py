@@ -8,11 +8,17 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .roles import (
     ADMIN_ROLES,
-    APPROVAL_ROLES,
     EDIT_ROLES,
     can_approve_certificate_renewal,
+    can_approve_content,
+    can_manage_devices,
+    can_manage_employees,
+    can_manage_imap,
+    can_manage_m365,
+    can_manage_mail_server,
     can_manage_shop,
     can_manage_wordpress,
+    can_view_audit_log,
 )
 from .user_service import enrich_user_session, get_user_by_entra_id, sync_master_role_from_env
 
@@ -52,7 +58,7 @@ def require_it_master(user: dict[str, Any] = Depends(get_current_user)) -> dict[
 
 
 def require_approver(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    if user.get("role") not in APPROVAL_ROLES:
+    if not can_approve_content(user.get("role") or "", user.get("can_approve_articles")):
         raise HTTPException(status_code=403, detail="forbidden")
     return user
 
@@ -79,5 +85,41 @@ def require_shop_editor(user: dict[str, Any] = Depends(get_current_user)) -> dic
 
 def require_wordpress_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     if not can_manage_wordpress(user.get("role") or ""):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return user
+
+
+def require_employee_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not can_manage_employees(user.get("role") or "", user.get("can_manage_employees")):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return user
+
+
+def require_m365_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not can_manage_m365(user.get("role") or "", user.get("can_manage_m365")):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return user
+
+
+def require_mail_server_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not can_manage_mail_server(user.get("role") or "", user.get("can_manage_mail_server")):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return user
+
+
+def require_imap_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not can_manage_imap(user.get("role") or "", user.get("can_manage_imap")):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return user
+
+
+def require_device_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not can_manage_devices(user.get("role") or "", user.get("can_manage_devices")):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return user
+
+
+def require_audit_viewer(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not can_view_audit_log(user.get("role") or "", user.get("can_view_audit_log")):
         raise HTTPException(status_code=403, detail="forbidden")
     return user

@@ -96,7 +96,7 @@ def test_login_applies_group_role_and_locks_after_manual_override(client):
         assert user.role == "engineering"
 
         # IT master manually overrides the role -> locks out future group sync
-        update_user_role(db, user.id, "viewer")
+        update_user_role(db, user.id, "viewer", actor_role="it_master")
         db.refresh(user)
         assert user.role_source == ROLE_SOURCE_MANUAL
 

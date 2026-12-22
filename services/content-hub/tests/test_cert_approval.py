@@ -26,8 +26,8 @@ def test_editor_with_cert_approval_flag_can_approve_certificate_renewal(auth_cli
 
     me = auth_client.get("/api/auth/me").json()["user"]
     enabled = it_auth_client.patch(
-        f"/api/user/users/{me['db_id']}/cert-approval",
-        json={"can_approve_certificates": True},
+        f"/api/user/users/{me['db_id']}/permissions/cert-approval",
+        json={"enabled": True},
     )
     assert enabled.status_code == 200
     assert enabled.json()["user"]["can_approve_certificates"] is True
@@ -53,8 +53,8 @@ def test_employee_cert_approval_toggle(it_auth_client):
     assert user["can_approve_certificates"] is False
 
     enabled = it_auth_client.patch(
-        f"/api/user/users/{user['db_id']}/cert-approval",
-        json={"can_approve_certificates": True},
+        f"/api/user/users/{user['db_id']}/permissions/cert-approval",
+        json={"enabled": True},
     )
     assert enabled.status_code == 200
     assert enabled.json()["user"]["can_approve_certificates"] is True

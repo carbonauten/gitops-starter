@@ -10,7 +10,7 @@ from ..audit_service import log_audit
 from ..auth import get_session, set_session
 from ..config import get_settings
 from ..database import UserAccount, get_db
-from ..dependencies import get_current_user, require_it_master
+from ..dependencies import get_current_user, require_employee_manager
 from ..entra_group_service import (
     create_group_mapping,
     delete_group_mapping,
@@ -27,19 +27,33 @@ from ..invite_service import (
     revoke_invite,
 )
 from ..user_service import (
+    PERMISSION_FLAG_FIELDS,
     create_user_account,
     enrich_user_session,
     list_users,
     update_user_active,
-    update_user_cert_approval,
     update_user_department,
     update_user_password,
+    update_user_permission_flag,
     update_user_role,
-    update_user_shop_access,
     users_to_sessions,
 )
 
 router = APIRouter(prefix="/api/user", tags=["user"])
+
+# URL-facing slugs for each delegable admin-permission flag, mapped to the
+# UserAccount column/roles.py helper they control.
+PERMISSION_FLAG_SLUGS: dict[str, str] = {
+    "shop-access": "can_manage_shop",
+    "cert-approval": "can_approve_certificates",
+    "article-approval": "can_approve_articles",
+    "employee-management": "can_manage_employees",
+    "m365-management": "can_manage_m365",
+    "mail-server-management": "can_manage_mail_server",
+    "imap-management": "can_manage_imap",
+    "device-management": "can_manage_devices",
+    "audit-log-access": "can_view_audit_log",
+}
 
 
 class LanguageUpdate(BaseModel):
@@ -66,18 +80,21 @@ class UserCreate(BaseModel):
     department_id: Optional[str] = None
     can_manage_shop: bool = False
     can_approve_certificates: bool = False
+    can_approve_articles: bool = False
+    can_manage_employees: bool = False
+    can_manage_m365: bool = False
+    can_manage_mail_server: bool = False
+    can_manage_imap: bool = False
+    can_manage_devices: bool = False
+    can_view_audit_log: bool = False
 
 
 class PasswordUpdate(BaseModel):
     password: str = Field(..., min_length=8, max_length=200)
 
 
-class ShopAccessUpdate(BaseModel):
-    can_manage_shop: bool
-
-
-class CertApprovalUpdate(BaseModel):
-    can_approve_certificates: bool
+class PermissionFlagUpdate(BaseModel):
+    enabled: bool
 
 
 class InviteCreate(BaseModel):
@@ -125,7 +142,7 @@ def update_language(
 @router.get("/users")
 def get_users(
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> dict:
     users = list_users(db)
     return {"users": users_to_sessions(db, users)}
@@ -135,10 +152,13 @@ def get_users(
 def create_user(
     payload: UserCreate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     if payload.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
+    if payload.role == "it_master" and admin.get("role") != "it_master":
+        raise HTTPException(status_code=403, detail="forbidden")
+    payload_data = payload.model_dump()
     user = create_user_account(
         db,
         email=payload.email,
@@ -146,8 +166,7 @@ def create_user(
         password=payload.password,
         role=payload.role,
         department_id=payload.department_id,
-        can_manage_shop=payload.can_manage_shop,
-        can_approve_certificates=payload.can_approve_certificates,
+        permission_flags={field: payload_data[field] for field in PERMISSION_FLAG_FIELDS},
     )
     log_audit(
         db,
@@ -155,12 +174,7 @@ def create_user(
         entity_id=user.id,
         action="created",
         actor=admin,
-        details={
-            "email": user.email,
-            "role": user.role,
-            "can_manage_shop": user.can_manage_shop,
-            "can_approve_certificates": user.can_approve_certificates,
-        },
+        details={"email": user.email, "role": user.role},
     )
     return {"user": enrich_user_session(db, user)}
 
@@ -170,13 +184,13 @@ def set_user_role(
     user_id: str,
     payload: RoleUpdate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     if payload.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
     previous = db.get(UserAccount, user_id)
     previous_role = previous.role if previous else None
-    user = update_user_role(db, user_id, payload.role)
+    user = update_user_role(db, user_id, payload.role, actor_role=admin.get("role") or "")
     log_audit(
         db,
         entity_type="user",
@@ -188,44 +202,27 @@ def set_user_role(
     return {"user": enrich_user_session(db, user)}
 
 
-@router.patch("/users/{user_id}/shop-access")
-def set_user_shop_access(
+@router.patch("/users/{user_id}/permissions/{flag}")
+def set_user_permission_flag(
     user_id: str,
-    payload: ShopAccessUpdate,
+    flag: str,
+    payload: PermissionFlagUpdate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
+    field = PERMISSION_FLAG_SLUGS.get(flag)
+    if not field:
+        raise HTTPException(status_code=404, detail="not_found")
     previous = db.get(UserAccount, user_id)
-    previous_flag = previous.can_manage_shop if previous else None
-    user = update_user_shop_access(db, user_id, payload.can_manage_shop)
+    previous_flag = getattr(previous, field, None) if previous else None
+    user = update_user_permission_flag(db, user_id, field, payload.enabled, actor_role=admin.get("role") or "")
     log_audit(
         db,
         entity_type="user",
         entity_id=user.id,
-        action="shop_access_changed",
+        action="permission_changed",
         actor=admin,
-        details={"email": user.email, "from": previous_flag, "to": user.can_manage_shop},
-    )
-    return {"user": enrich_user_session(db, user)}
-
-
-@router.patch("/users/{user_id}/cert-approval")
-def set_user_cert_approval(
-    user_id: str,
-    payload: CertApprovalUpdate,
-    db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
-) -> dict:
-    previous = db.get(UserAccount, user_id)
-    previous_flag = previous.can_approve_certificates if previous else None
-    user = update_user_cert_approval(db, user_id, payload.can_approve_certificates)
-    log_audit(
-        db,
-        entity_type="user",
-        entity_id=user.id,
-        action="cert_approval_changed",
-        actor=admin,
-        details={"email": user.email, "from": previous_flag, "to": user.can_approve_certificates},
+        details={"email": user.email, "flag": flag, "from": previous_flag, "to": getattr(user, field)},
     )
     return {"user": enrich_user_session(db, user)}
 
@@ -235,11 +232,11 @@ def set_user_active(
     user_id: str,
     payload: ActiveUpdate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     previous = db.get(UserAccount, user_id)
     previous_active = previous.is_active if previous else None
-    user = update_user_active(db, user_id, payload.is_active)
+    user = update_user_active(db, user_id, payload.is_active, actor_role=admin.get("role") or "")
     log_audit(
         db,
         entity_type="user",
@@ -256,11 +253,11 @@ def set_user_department(
     user_id: str,
     payload: DepartmentUpdate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     previous = db.get(UserAccount, user_id)
     previous_department = previous.department_id if previous else None
-    user = update_user_department(db, user_id, payload.department_id)
+    user = update_user_department(db, user_id, payload.department_id, actor_role=admin.get("role") or "")
     log_audit(
         db,
         entity_type="user",
@@ -277,9 +274,9 @@ def set_user_password(
     user_id: str,
     payload: PasswordUpdate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
-    user = update_user_password(db, user_id, payload.password)
+    user = update_user_password(db, user_id, payload.password, actor_role=admin.get("role") or "")
     log_audit(
         db,
         entity_type="user",
@@ -294,7 +291,7 @@ def set_user_password(
 @router.get("/invites")
 def get_invites(
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> dict:
     return {"invites": list_invites(db)}
 
@@ -304,10 +301,12 @@ def send_invite(
     payload: InviteCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     if payload.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
+    if payload.role == "it_master" and admin.get("role") != "it_master":
+        raise HTTPException(status_code=403, detail="forbidden")
     invite = create_invite(
         db,
         email=payload.email,
@@ -332,7 +331,7 @@ def resend_user_invite(
     invite_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     invite = resend_invite(db, invite_id)
     if invite.get("email_pending"):
@@ -350,7 +349,7 @@ def resend_user_invite(
 def delete_invite(
     invite_id: str,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> Response:
     revoke_invite(db, invite_id)
     return Response(status_code=204)
@@ -359,7 +358,7 @@ def delete_invite(
 @router.get("/group-mappings")
 def get_group_mappings(
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> dict:
     return {"mappings": list_group_mappings(db)}
 
@@ -368,10 +367,12 @@ def get_group_mappings(
 def create_group_mapping_route(
     payload: GroupMappingCreate,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> dict:
     if payload.role not in ALL_ROLES:
         raise HTTPException(status_code=422, detail="validation")
+    if payload.role == "it_master" and admin.get("role") != "it_master":
+        raise HTTPException(status_code=403, detail="forbidden")
     mapping = create_group_mapping(
         db,
         entra_group_id=payload.entra_group_id,
@@ -393,7 +394,7 @@ def create_group_mapping_route(
 def delete_group_mapping_route(
     mapping_id: str,
     db: Session = Depends(get_db),
-    admin: dict = Depends(require_it_master),
+    admin: dict = Depends(require_employee_manager),
 ) -> Response:
     delete_group_mapping(db, mapping_id)
     log_audit(

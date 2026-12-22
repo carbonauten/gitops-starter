@@ -761,8 +761,7 @@
       "role": "Role",
       "platformAccess": "Platform access",
       "lastLogin": "Last login",
-      "shopAccess": "Shop products",
-      "certApproval": "Certificate approval"
+      "permissions": "Permissions"
     },
     "tabs": {
       "employees": "Employees",
@@ -813,9 +812,20 @@
       "confirmRevoke": "Revoke invite for {{email}}?",
       "empty": "No pending invites."
     },
-    "shopAccess": {
-      "on": "Shop visible",
-      "off": "Shop hidden"
+    "permissions": {
+      "open": "Permissions",
+      "all": "All (IT master)",
+      "title": "Permissions for {{name}}",
+      "itMasterHint": "IT masters automatically have every permission.",
+      "shopAccess": "Shop management",
+      "certApproval": "Certificate approval",
+      "articleApproval": "Article approval",
+      "employeeManagement": "Employee management",
+      "m365Management": "M365 management",
+      "mailServerManagement": "Mail server management",
+      "imapManagement": "IMAP mailboxes",
+      "deviceManagement": "Device management",
+      "auditLogAccess": "Audit log"
     },
     "roleSource": {
       "entraGroup": "via Entra group",
@@ -837,10 +847,6 @@
       },
       "empty": "No group mappings yet.",
       "confirmDelete": "Remove the mapping for {{name}}?"
-    },
-    "certApproval": {
-      "on": "Approval enabled",
-      "off": "No approval"
     }
   },
   "invite": {

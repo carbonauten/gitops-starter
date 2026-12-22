@@ -403,8 +403,7 @@
       "role": "Rolle",
       "platformAccess": "Plattformzugriff",
       "lastLogin": "Letzter Login",
-      "shopAccess": "Shop-Produkte",
-      "certApproval": "Zertifikats-Freigabe"
+      "permissions": "Berechtigungen"
     },
     "tabs": {
       "employees": "Mitarbeiter",
@@ -455,9 +454,20 @@
       "confirmRevoke": "Einladung für {{email}} wirklich widerrufen?",
       "empty": "Keine offenen Einladungen."
     },
-    "shopAccess": {
-      "on": "Shop sichtbar",
-      "off": "Shop ausgeblendet"
+    "permissions": {
+      "open": "Berechtigungen",
+      "all": "Alle (IT-Master)",
+      "title": "Berechtigungen für {{name}}",
+      "itMasterHint": "IT-Master haben automatisch alle Berechtigungen.",
+      "shopAccess": "Shop-Verwaltung",
+      "certApproval": "Zertifikats-Freigabe",
+      "articleApproval": "Artikel-Freigabe",
+      "employeeManagement": "Mitarbeiterverwaltung",
+      "m365Management": "M365-Verwaltung",
+      "mailServerManagement": "Mail-Server-Verwaltung",
+      "imapManagement": "IMAP-Postfächer",
+      "deviceManagement": "Geräteverwaltung",
+      "auditLogAccess": "Audit-Log"
     },
     "roleSource": {
       "entraGroup": "via Entra-Gruppe",
@@ -479,10 +489,6 @@
       },
       "empty": "Noch keine Gruppen-Mappings.",
       "confirmDelete": "Mapping für {{name}} entfernen?"
-    },
-    "certApproval": {
-      "on": "Freigabe aktiv",
-      "off": "Keine Freigabe"
     }
   },
   "invite": {
