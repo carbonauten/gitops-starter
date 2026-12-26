@@ -417,6 +417,7 @@ export function MeetingsPage() {
     setRecent(patch);
     setUpcoming(patch);
     setHistory(patch);
+    setCalendarMeetings(patch);
   }
 
   async function handleCancel(meeting: Meeting, scope: MeetingScope = "this") {
