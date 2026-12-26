@@ -12,7 +12,9 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
+from .config import get_settings
 from .database import Meeting, MeetingAttendee, UserAccount
+from .email_service import send_plain_email
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +224,10 @@ def meeting_url(room_name: str) -> str:
     return f"https://{JITSI_DOMAIN}/{room_name}"
 
 
+def _new_response_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
 def _serialize(meeting: Meeting) -> dict[str, Any]:
     return {
         "id": meeting.id,
@@ -237,7 +243,14 @@ def _serialize(meeting: Meeting) -> dict[str, Any]:
         "scheduled_at": _as_utc(meeting.scheduled_at).isoformat() if meeting.scheduled_at else None,
         "duration_minutes": meeting.duration_minutes,
         "timezone": meeting.timezone or "UTC",
-        "attendees": sorted(attendee.email for attendee in (meeting.attendees or [])),
+        # Status, not response_token: the token is only ever handed out via
+        # the RSVP email itself (see send_meeting_rsvp_email), never echoed
+        # back through this serialization, which any logged-in user with
+        # access to the meeting can see.
+        "attendees": [
+            {"email": attendee.email, "status": attendee.status or "pending"}
+            for attendee in sorted((meeting.attendees or []), key=lambda attendee: attendee.email)
+        ],
         "url": meeting_url(meeting.room_name),
         "domain": JITSI_DOMAIN,
         "ics_url": f"/api/meetings/{meeting.id}/ics",
@@ -319,7 +332,7 @@ def schedule_meeting(
         recurrence_index=recurrence_index,
     )
     for email in attendee_emails or []:
-        meeting.attendees.append(MeetingAttendee(email=email))
+        meeting.attendees.append(MeetingAttendee(email=email, response_token=_new_response_token()))
 
     db.add(meeting)
     db.commit()
@@ -405,7 +418,7 @@ def _apply_update_to_meeting(
         for email in removed:
             meeting.attendees.remove(existing[email])
         for email in added:
-            meeting.attendees.append(MeetingAttendee(email=email))
+            meeting.attendees.append(MeetingAttendee(email=email, response_token=_new_response_token()))
 
     return {"added_attendees": added, "removed_attendees": removed}
 
@@ -495,6 +508,98 @@ def set_meeting_notes(db: Session, *, meeting_id: str, notes: str) -> dict[str, 
     db.commit()
     db.refresh(meeting)
     return _serialize(meeting)
+
+
+# --- RSVP ----------------------------------------------------------------
+
+
+def get_attendee_tokens(db: Session, *, meeting_id: str, emails: list[str]) -> dict[str, str]:
+    """Maps each of `emails` (expected to be a subset of `meeting_id`'s
+    current attendees) to its response_token, for routes/meetings.py to use
+    when sending RSVP invite emails to newly added attendees."""
+    if not emails:
+        return {}
+    stmt = select(MeetingAttendee).where(
+        MeetingAttendee.meeting_id == meeting_id, MeetingAttendee.email.in_(emails)
+    )
+    return {row.email: row.response_token for row in db.scalars(stmt).all()}
+
+
+def _rsvp_subject(title: str) -> str:
+    return f"Einladung: {title or 'Meeting'}"
+
+
+def _rsvp_body_text(
+    *, title: str, scheduled_at: datetime | None, organizer_name: str, room_name: str, rsvp_url: str
+) -> str:
+    when = _as_utc(scheduled_at).strftime("%d.%m.%Y %H:%M UTC") if scheduled_at else ""
+    organizer = organizer_name or DEFAULT_ORGANIZER_NAME
+    return (
+        f'{organizer} lädt dich zum Meeting "{title or "Meeting"}" ein ({when}).\n\n'
+        f"Bitte sag zu oder ab: {rsvp_url}\n\n"
+        f"Meeting-Link: {meeting_url(room_name)}"
+    )
+
+
+def send_meeting_rsvp_email(
+    *,
+    to_email: str,
+    response_token: str,
+    title: str,
+    scheduled_at: datetime | None,
+    organizer_name: str,
+    room_name: str,
+) -> bool:
+    """Sends one attendee their RSVP token-link via the existing
+    provider-agnostic send_plain_email (Resend/SMTP fallback, same as every
+    other transactional email this app sends) - independent of, and in
+    addition to, the Outlook/mailbox.org calendar invite sent alongside it."""
+    settings = get_settings()
+    rsvp_url = f"{settings.invite_base_url}/meetings/rsvp/{response_token}"
+    return send_plain_email(
+        to_email=to_email,
+        subject=_rsvp_subject(title),
+        body=_rsvp_body_text(
+            title=title,
+            scheduled_at=scheduled_at,
+            organizer_name=organizer_name,
+            room_name=room_name,
+            rsvp_url=rsvp_url,
+        ),
+        settings=settings,
+    )
+
+
+def get_attendee_by_token(db: Session, *, token: str) -> MeetingAttendee:
+    attendee = db.scalar(select(MeetingAttendee).where(MeetingAttendee.response_token == token))
+    if not attendee:
+        raise HTTPException(status_code=404, detail="not_found")
+    return attendee
+
+
+def rsvp_info(db: Session, *, token: str) -> dict[str, Any]:
+    """Public (unauthenticated) view for the RSVP page - deliberately a
+    minimal, separate shape from _serialize: it must never leak the rest of
+    the attendee list or any other meeting detail to whoever holds this one
+    token."""
+    attendee = get_attendee_by_token(db, token=token)
+    meeting = get_meeting(db, meeting_id=attendee.meeting_id)
+    return {
+        "title": meeting.title or "Meeting",
+        "scheduled_at": _as_utc(meeting.scheduled_at).isoformat() if meeting.scheduled_at else None,
+        "duration_minutes": meeting.duration_minutes,
+        "timezone": meeting.timezone or "UTC",
+        "organizer_name": meeting.created_by_name,
+        "meeting_status": meeting.status or "scheduled",
+        "your_status": attendee.status or "pending",
+    }
+
+
+def set_attendee_rsvp_status(db: Session, *, token: str, status: str) -> dict[str, Any]:
+    attendee = get_attendee_by_token(db, token=token)
+    attendee.status = status
+    db.commit()
+    return rsvp_info(db, token=token)
 
 
 def set_meeting_external_ids(

@@ -709,7 +709,13 @@
     "recurrenceScopeFollowing": "This and all following meetings",
     "recurrenceBadge": "Series",
     "recurrenceBadgeHint": "Part of a recurring meeting series",
-    "recurrenceSeriesCreated": "{{count}} meetings in the series were created."
+    "recurrenceSeriesCreated": "{{count}} meetings in the series were created.",
+    "rsvpStatus": {
+      "pending": "Pending",
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "tentative": "Tentative"
+    }
   },
   "mailboxOrg": {
     "eyebrow": "mailbox.org",
@@ -865,6 +871,16 @@
     "invalid": "This invite is invalid or has expired.",
     "passwordTooShort": "Password must be at least 8 characters.",
     "passwordMismatch": "Passwords do not match."
+  },
+  "meetingRsvp": {
+    "title": "Meeting invitation",
+    "description": "{{name}} invited you to this meeting.",
+    "invalid": "This invite link is invalid or has expired.",
+    "currentStatus": "Your current status: {{status}}",
+    "meetingCancelled": "This meeting has been cancelled.",
+    "accept": "Accept",
+    "decline": "Decline",
+    "tentative": "Tentative"
   },
   "workflow": {
     "title": "Approvals",

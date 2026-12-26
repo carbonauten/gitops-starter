@@ -469,6 +469,20 @@ export function MeetingsPage() {
     );
   }
 
+  function attendeeStatusList(meeting: Meeting) {
+    if (!meeting.attendees || meeting.attendees.length === 0) return null;
+    return (
+      <ul className="meeting-attendee-list">
+        {meeting.attendees.map((attendee) => (
+          <li key={attendee.email} className={`attendee-badge attendee-badge-${attendee.status}`}>
+            <span className="attendee-badge-email">{attendee.email}</span>
+            <span className="attendee-badge-status">{t(`meetings.rsvpStatus.${attendee.status}`)}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   function renderUpcomingItem(meeting: Meeting) {
     const isPast = meeting.scheduled_at ? new Date(meeting.scheduled_at).getTime() <= Date.now() : false;
     const timeLines = meeting.scheduled_at ? meetingTimeLines(meeting.scheduled_at, meeting.timezone || "UTC", t) : null;
@@ -484,6 +498,7 @@ export function MeetingsPage() {
           ) : null}
           <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
           {meeting.agenda ? <p className="muted meeting-agenda">{meeting.agenda}</p> : null}
+          {attendeeStatusList(meeting)}
         </div>
         <div className="row-actions">
           <a className="ghost-button link-button" href={meeting.ics_url} download>
@@ -524,6 +539,7 @@ export function MeetingsPage() {
             {meeting.status === "cancelled" ? ` – ${t("meetings.cancelled")}` : ""}
           </p>
           {meeting.agenda ? <p className="muted meeting-agenda">{meeting.agenda}</p> : null}
+          {attendeeStatusList(meeting)}
         </div>
         <div className="row-actions">
           <a className="ghost-button link-button" href={meeting.ics_url} download>
@@ -796,7 +812,7 @@ export function MeetingsPage() {
             scheduled_at: editingMeeting.scheduled_at || new Date().toISOString(),
             duration_minutes: editingMeeting.duration_minutes || 30,
             timezone: editingMeeting.timezone || "UTC",
-            attendees: editingMeeting.attendees || [],
+            attendees: (editingMeeting.attendees || []).map((attendee) => attendee.email),
           }}
           onSubmit={handleUpdateSchedule}
           onClose={() => {
