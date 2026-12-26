@@ -158,6 +158,95 @@ def test_update_meeting_403_for_other_user_without_it_master(client):
     assert response.status_code == 403
 
 
+def test_schedule_and_update_meeting_agenda(auth_client):
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    created = auth_client.post(
+        "/api/meetings/schedule",
+        json={
+            "title": "Planning",
+            "scheduled_at": future,
+            "duration_minutes": 30,
+            "attendees": [],
+            "agenda": "1. Budget\n2. Roadmap",
+        },
+    )
+    assert created.status_code == 200
+    meeting = created.json()["meeting"]
+    assert meeting["agenda"] == "1. Budget\n2. Roadmap"
+    assert meeting["notes"] == ""
+
+    updated = auth_client.patch(
+        f"/api/meetings/{meeting['id']}",
+        json={"agenda": "1. Budget only"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["meeting"]["agenda"] == "1. Budget only"
+
+
+# --- PATCH /{meeting_id}/notes ------------------------------------------
+
+
+def test_set_meeting_notes_via_api(auth_client):
+    meeting = _schedule(auth_client, title="With notes")
+
+    response = auth_client.patch(
+        f"/api/meetings/{meeting['id']}/notes",
+        json={"notes": "Decided: ship next week."},
+    )
+    assert response.status_code == 200
+    assert response.json()["meeting"]["notes"] == "Decided: ship next week."
+
+
+def test_set_meeting_notes_works_after_meeting_started(auth_client):
+    past = datetime.now(timezone.utc) - timedelta(minutes=5)
+    meeting = _schedule(auth_client, title="Already started", scheduled_at=past)
+
+    # A plain PATCH would 409 here (test_update_meeting_409_once_started),
+    # but notes are explicitly exempt from _assert_editable.
+    response = auth_client.patch(
+        f"/api/meetings/{meeting['id']}/notes",
+        json={"notes": "Minutes written after the fact."},
+    )
+    assert response.status_code == 200
+    assert response.json()["meeting"]["notes"] == "Minutes written after the fact."
+
+
+def test_set_meeting_notes_works_after_cancellation(auth_client):
+    meeting = _schedule(auth_client, title="Cancelled with notes")
+    cancelled = auth_client.post(f"/api/meetings/{meeting['id']}/cancel")
+    assert cancelled.status_code == 200
+
+    response = auth_client.patch(
+        f"/api/meetings/{meeting['id']}/notes",
+        json={"notes": "Cancelled because the client postponed."},
+    )
+    assert response.status_code == 200
+    assert response.json()["meeting"]["notes"] == "Cancelled because the client postponed."
+
+
+def test_set_meeting_notes_404_for_unknown_meeting(auth_client):
+    response = auth_client.patch("/api/meetings/does-not-exist/notes", json={"notes": "x"})
+    assert response.status_code == 404
+
+
+def test_set_meeting_notes_requires_login(client):
+    response = client.patch("/api/meetings/does-not-exist/notes", json={"notes": "x"})
+    assert response.status_code == 401
+
+
+def test_set_meeting_notes_403_for_other_user_without_it_master(client):
+    from tests.conftest import _login
+
+    _seed_distinct_user("notes-owner@example.com", role="editor")
+    _login(client, email="notes-owner@example.com")
+    meeting = _schedule(client, title="Owner's meeting")
+
+    _seed_distinct_user("notes-other@example.com", role="editor")
+    _login(client, email="notes-other@example.com")
+    response = client.patch(f"/api/meetings/{meeting['id']}/notes", json={"notes": "Hijack"})
+    assert response.status_code == 403
+
+
 def test_cancel_meeting_via_api(auth_client):
     meeting = _schedule(auth_client, title="To cancel")
 

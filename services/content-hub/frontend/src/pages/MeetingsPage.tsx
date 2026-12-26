@@ -8,6 +8,7 @@ import {
   fetchMeetings,
   fetchUpcomingMeetings,
   scheduleMeeting,
+  setMeetingNotes,
   updateMeeting,
   type Meeting,
   type MeetingListFilters,
@@ -48,6 +49,75 @@ function loadJitsiScript(): Promise<void> {
 
 type MeetingTab = "recent" | "upcoming" | "history";
 type StatusFilter = "all" | "scheduled" | "cancelled";
+
+/**
+ * Collapsed by default, showing just an "add/edit notes" button; opens into
+ * a small textarea + save/cancel pair. Defined at module scope (not nested
+ * inside MeetingsPage) so its own `open`/`value` state survives whenever the
+ * parent page re-renders (e.g. a background list reload) - a component
+ * defined inside another component's body gets a fresh identity on every
+ * parent render, which would otherwise remount this and silently discard
+ * whatever the user had already typed.
+ */
+function MeetingNotesEditor({
+  meeting,
+  onSave,
+}: {
+  meeting: Meeting;
+  onSave: (meeting: Meeting, notes: string) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(meeting.notes || "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setValue(meeting.notes || "");
+  }, [meeting.notes]);
+
+  if (!open) {
+    return (
+      <div className="meeting-notes">
+        <button type="button" className="ghost-button" onClick={() => setOpen(true)}>
+          {meeting.notes ? t("meetings.editNotes") : t("meetings.addNotes")}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="meeting-notes meeting-notes-editor">
+      <textarea
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder={t("meetings.notesPlaceholder")}
+        rows={3}
+      />
+      {error ? <p className="error-text">{error}</p> : null}
+      <div className="row-actions">
+        <button
+          type="button"
+          className="primary-button"
+          disabled={saving}
+          onClick={() => {
+            setSaving(true);
+            setError("");
+            onSave(meeting, value)
+              .then(() => setOpen(false))
+              .catch((err) => setError(err instanceof Error ? err.message : t("common.error")))
+              .finally(() => setSaving(false));
+          }}
+        >
+          {saving ? t("common.loading") : t("meetings.saveNotes")}
+        </button>
+        <button type="button" className="ghost-button" onClick={() => setOpen(false)} disabled={saving}>
+          {t("common.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function MeetingsPage() {
   const { t } = useTranslation();
@@ -263,6 +333,14 @@ export function MeetingsPage() {
     await reloadAllLists();
   }
 
+  async function handleSaveNotes(meeting: Meeting, notes: string) {
+    const updated = await setMeetingNotes(meeting.id, notes);
+    const patch = (list: Meeting[]) => list.map((item) => (item.id === updated.id ? updated : item));
+    setRecent(patch);
+    setUpcoming(patch);
+    setHistory(patch);
+  }
+
   async function handleCancel(meeting: Meeting, scope: MeetingScope = "this") {
     if (!meeting.recurrence_id && !window.confirm(t("meetings.cancelConfirm"))) return;
     setError("");
@@ -327,6 +405,7 @@ export function MeetingsPage() {
             </div>
           ) : null}
           <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
+          {meeting.agenda ? <p className="muted meeting-agenda">{meeting.agenda}</p> : null}
         </div>
         <div className="row-actions">
           <a className="ghost-button link-button" href={meeting.ics_url} download>
@@ -346,6 +425,7 @@ export function MeetingsPage() {
             </button>
           ) : null}
         </div>
+        <MeetingNotesEditor meeting={meeting} onSave={handleSaveNotes} />
       </li>
     );
   }
@@ -365,6 +445,7 @@ export function MeetingsPage() {
             {t("meetings.startedBy", { name: meeting.created_by_name })}
             {meeting.status === "cancelled" ? ` – ${t("meetings.cancelled")}` : ""}
           </p>
+          {meeting.agenda ? <p className="muted meeting-agenda">{meeting.agenda}</p> : null}
         </div>
         <div className="row-actions">
           <a className="ghost-button link-button" href={meeting.ics_url} download>
@@ -374,6 +455,7 @@ export function MeetingsPage() {
             {t("meetings.copyLink")}
           </button>
         </div>
+        <MeetingNotesEditor meeting={meeting} onSave={handleSaveNotes} />
       </li>
     );
   }
@@ -589,6 +671,7 @@ export function MeetingsPage() {
           initialValues={{
             title: editingMeeting.title,
             description: editingMeeting.description || "",
+            agenda: editingMeeting.agenda || "",
             scheduled_at: editingMeeting.scheduled_at || new Date().toISOString(),
             duration_minutes: editingMeeting.duration_minutes || 30,
             timezone: editingMeeting.timezone || "UTC",

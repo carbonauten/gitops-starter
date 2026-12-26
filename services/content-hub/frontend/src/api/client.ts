@@ -1047,6 +1047,8 @@ export type Meeting = {
   room_name: string;
   title: string;
   description?: string;
+  agenda?: string;
+  notes?: string;
   status?: "scheduled" | "cancelled";
   created_by_id?: string;
   created_by_name: string;
@@ -1151,6 +1153,7 @@ export type ScheduleMeetingResult = {
 export async function scheduleMeeting(payload: {
   title: string;
   description: string;
+  agenda?: string;
   scheduled_at: string;
   duration_minutes: number;
   timezone: string;
@@ -1175,6 +1178,7 @@ export async function updateMeeting(
   payload: Partial<{
     title: string;
     description: string;
+    agenda: string;
     scheduled_at: string;
     duration_minutes: number;
     timezone: string;
@@ -1186,6 +1190,14 @@ export async function updateMeeting(
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+}
+
+export async function setMeetingNotes(id: string, notes: string): Promise<Meeting> {
+  const payload = await request<{ meeting: Meeting }>(`/api/meetings/${id}/notes`, {
+    method: "PATCH",
+    body: JSON.stringify({ notes }),
+  });
+  return payload.meeting;
 }
 
 export type CancelMeetingResult = {

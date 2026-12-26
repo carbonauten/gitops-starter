@@ -73,6 +73,7 @@ class RecurrenceSpec(BaseModel):
 class MeetingScheduleRequest(BaseModel):
     title: str = Field(default="", max_length=300)
     description: str = Field(default="", max_length=4000)
+    agenda: str = Field(default="", max_length=4000)
     scheduled_at: datetime
     duration_minutes: int = Field(default=30, ge=5, le=480)
     timezone: str = Field(default="UTC", max_length=64)
@@ -111,6 +112,7 @@ class MeetingConflictCheckRequest(BaseModel):
 class MeetingUpdateRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=300)
     description: Optional[str] = Field(default=None, max_length=4000)
+    agenda: Optional[str] = Field(default=None, max_length=4000)
     scheduled_at: Optional[datetime] = None
     duration_minutes: Optional[int] = Field(default=None, ge=5, le=480)
     timezone: Optional[str] = Field(default=None, max_length=64)
@@ -118,6 +120,13 @@ class MeetingUpdateRequest(BaseModel):
     # Only meaningful when the target meeting has a non-null recurrence_id;
     # a standalone meeting ignores this (see meeting_service.update_meeting).
     scope: Literal["this", "following"] = "this"
+
+
+class MeetingNotesUpdateRequest(BaseModel):
+    # Post-meeting notes/minutes - unlike every other meeting field, these
+    # may be set at any time (see meeting_service.set_meeting_notes), so
+    # they get their own dedicated, minimal request body.
+    notes: str = Field(default="", max_length=4000)
 
 
 class ArticleUpdate(BaseModel):
