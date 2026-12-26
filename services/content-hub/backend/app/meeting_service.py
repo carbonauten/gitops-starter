@@ -889,6 +889,39 @@ def _reminder_body_text(meeting: Meeting) -> str:
     )
 
 
+async def _send_signal_reminder(db: Session, *, meeting: Meeting, organizer_id: str) -> bool:
+    """Best-effort extra "note to self" Signal reminder to the organizer's
+    own linked number - sent alongside, never instead of, the email
+    reminder in send_meeting_reminder below, and never sent to attendees
+    (plain e-mail addresses with no phone/account link - see the Meetings
+    expansion plan's "nur Organisator" scope decision). Skipped silently
+    (not an error, and never allowed to raise into the caller) if the
+    feature flag is off, Signal isn't configured for this app at all, or
+    the organizer simply hasn't linked an account."""
+    from . import signal_service
+    from .user_integration_store import get_user_integration, read_user_access_token
+
+    settings = get_settings()
+    if not settings.meeting_signal_reminders_enabled or not signal_service.signal_configured():
+        return False
+
+    row = get_user_integration(db, user_id=organizer_id, provider="signal")
+    if not row:
+        return False
+    number = read_user_access_token(row)
+    if not number:
+        return False
+
+    try:
+        await signal_service.send_signal_message(
+            db, user_id=organizer_id, to_number=number, text=_reminder_body_text(meeting)
+        )
+        return True
+    except Exception:  # noqa: BLE001 - a Signal failure must never block/skip the email reminder
+        logger.exception("Signal meeting reminder failed for meeting %s", meeting.id)
+        return False
+
+
 async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
     """Sends a reminder email to the organizer (`created_by`) and every
     attendee of `meeting`. Tries the organizer's connected Outlook mail
@@ -900,6 +933,11 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
     invites. If the organizer has neither integration connected, sending is
     skipped - that's not an error.
 
+    Also attempts an independent Signal "note to self" reminder to the
+    organizer (see _send_signal_reminder) - a failure or skip on either
+    channel never affects the other; the return value is true if either one
+    actually sent.
+
     Always sets meeting.reminder_sent_at on the way out - sent, skipped, or
     failed alike - in a `finally`, so an unexpected exception from an
     integration call can't leave the meeting stuck being retried by every
@@ -909,19 +947,23 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
     from .mailbox_org_service import send_reminder_email as send_mailbox_org_reminder
     from .user_integration_store import get_user_integration
 
-    sent = False
+    email_sent = False
+    signal_sent = False
     try:
         organizer_id = meeting.created_by_id or ""
         organizer = db.get(UserAccount, organizer_id) if organizer_id else None
         organizer_email = (organizer.email if organizer else "") or ""
         organizer_name = meeting.created_by_name or (organizer.name if organizer else "") or DEFAULT_ORGANIZER_NAME
 
+        if organizer_id:
+            signal_sent = await _send_signal_reminder(db, meeting=meeting, organizer_id=organizer_id)
+
         recipients = sorted(
             {attendee.email for attendee in (meeting.attendees or []) if attendee.email}
             | ({organizer_email} if organizer_email else set())
         )
         if not recipients or not organizer_id:
-            return sent
+            return email_sent or signal_sent
 
         subject = _reminder_subject(meeting)
         body_text = _reminder_body_text(meeting)
@@ -929,7 +971,7 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
         outlook_row = get_user_integration(db, user_id=organizer_id, provider="outlook")
         if outlook_row and outlook_row.mail_enabled:
             try:
-                sent = await outlook_service.send_reminder_email(
+                email_sent = await outlook_service.send_reminder_email(
                     db,
                     user_id=organizer_id,
                     to_emails=recipients,
@@ -938,13 +980,13 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
                 )
             except Exception:  # noqa: BLE001 - never let a Graph failure block the mailbox.org fallback
                 logger.exception("Outlook meeting reminder failed for meeting %s", meeting.id)
-                sent = False
+                email_sent = False
 
-        if not sent:
+        if not email_sent:
             mailbox_row = get_user_integration(db, user_id=organizer_id, provider="mailbox_org")
             if mailbox_row and mailbox_row.mail_enabled:
                 try:
-                    sent = send_mailbox_org_reminder(
+                    email_sent = send_mailbox_org_reminder(
                         db,
                         user_id=organizer_id,
                         organizer_name=organizer_name,
@@ -954,9 +996,9 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
                     )
                 except Exception:  # noqa: BLE001 - still mark the meeting as handled below
                     logger.exception("mailbox.org meeting reminder failed for meeting %s", meeting.id)
-                    sent = False
+                    email_sent = False
 
-        return sent
+        return email_sent or signal_sent
     finally:
         meeting.reminder_sent_at = datetime.now(timezone.utc)
         db.commit()
