@@ -51,6 +51,13 @@ export function zonedDateTimeToIso(dateStr: string, timeStr: string, timeZone: s
   return new Date(naiveUtc.getTime() - offset2).toISOString();
 }
 
+/** `YYYY-MM-DD` key for `date` in the *browser's own local calendar day* -
+ * used to bucket meetings onto calendar grid cells, which are naturally a
+ * local-wall-clock concept (unlike the exact scheduled instant). */
+export function localDateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 export function browserTimezone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -16,11 +16,16 @@ import {
 } from "../api/client";
 import { MeetingRecurrenceScopeModal } from "../components/MeetingRecurrenceScopeModal";
 import { MeetingScheduleModal, type MeetingScheduleFormValues } from "../components/MeetingScheduleModal";
+import { MonthCalendarGrid } from "../components/MonthCalendarGrid";
 import { useAuth } from "../hooks/useAuth";
-import { meetingTimeLines } from "../utils/meetingTime";
+import { localDateKey, meetingTimeLines } from "../utils/meetingTime";
 
 const JITSI_SCRIPT_SRC = "https://meet.jit.si/external_api.js";
 const PAGE_SIZE = 20;
+// Matches the backend's MAX_LIST_LIMIT (meeting_service.py) - a month of
+// meetings realistically never approaches this, so one capped request per
+// list is enough without needing pagination in the calendar view.
+const CALENDAR_LIST_LIMIT = 100;
 
 declare global {
   interface Window {
@@ -47,7 +52,7 @@ function loadJitsiScript(): Promise<void> {
   return jitsiScriptPromise;
 }
 
-type MeetingTab = "recent" | "upcoming" | "history";
+type MeetingTab = "recent" | "upcoming" | "history" | "calendar";
 type StatusFilter = "all" | "scheduled" | "cancelled";
 
 /**
@@ -120,7 +125,7 @@ function MeetingNotesEditor({
 }
 
 export function MeetingsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const [activeRoom, setActiveRoom] = useState<Meeting | null>(null);
   const [busy, setBusy] = useState(false);
@@ -159,6 +164,18 @@ export function MeetingsPage() {
   const [history, setHistory] = useState<Meeting[]>([]);
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Calendar tab: independent of the filter bar / pagination above - it
+  // always shows one whole month at a time, merged from the upcoming and
+  // history endpoints (no single endpoint returns "everything in this
+  // month" regardless of past/future).
+  const [calendarCursor, setCalendarCursor] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selectedDate, setSelectedDate] = useState<string>(() => localDateKey(new Date()));
+  const [calendarMeetings, setCalendarMeetings] = useState<Meeting[]>([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
 
   const sharedFilters = useCallback(
     (): MeetingListFilters => ({
@@ -226,6 +243,42 @@ export function MeetingsPage() {
     [sharedFilters, historyStatus, t],
   );
 
+  const loadCalendarMonth = useCallback(async () => {
+    setCalendarLoading(true);
+    setError("");
+    try {
+      const monthStart = new Date(calendarCursor.year, calendarCursor.month, 1);
+      const monthEnd = new Date(calendarCursor.year, calendarCursor.month + 1, 0, 23, 59, 59);
+      const range = { date_from: monthStart.toISOString(), date_to: monthEnd.toISOString() };
+      const [upcomingResult, historyResult] = await Promise.all([
+        fetchUpcomingMeetings({ ...range, limit: CALENDAR_LIST_LIMIT }),
+        fetchMeetingHistory({ ...range, status: "all", limit: CALENDAR_LIST_LIMIT }),
+      ]);
+      const byId = new Map<string, Meeting>();
+      for (const meeting of [...upcomingResult.meetings, ...historyResult.meetings]) {
+        byId.set(meeting.id, meeting);
+      }
+      setCalendarMeetings(Array.from(byId.values()));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setCalendarLoading(false);
+    }
+  }, [calendarCursor, t]);
+
+  const calendarMeetingsByDate = useMemo(() => {
+    const map: Record<string, Meeting[]> = {};
+    for (const meeting of calendarMeetings) {
+      if (!meeting.scheduled_at) continue;
+      const key = localDateKey(new Date(meeting.scheduled_at));
+      (map[key] ||= []).push(meeting);
+    }
+    for (const key of Object.keys(map)) {
+      map[key].sort((a, b) => (a.scheduled_at || "").localeCompare(b.scheduled_at || ""));
+    }
+    return map;
+  }, [calendarMeetings]);
+
   useEffect(() => {
     void loadRecent(0, false);
   }, [loadRecent]);
@@ -238,8 +291,33 @@ export function MeetingsPage() {
     void loadHistory(0, false);
   }, [loadHistory]);
 
+  useEffect(() => {
+    void loadCalendarMonth();
+  }, [loadCalendarMonth]);
+
   async function reloadAllLists() {
-    await Promise.all([loadRecent(0, false), loadUpcoming(0, false), loadHistory(0, false)]);
+    await Promise.all([loadRecent(0, false), loadUpcoming(0, false), loadHistory(0, false), loadCalendarMonth()]);
+  }
+
+  function handleCalendarNavigate(direction: -1 | 1) {
+    setCalendarCursor((prev) => {
+      let month = prev.month + direction;
+      let year = prev.year;
+      if (month < 0) {
+        month = 11;
+        year -= 1;
+      } else if (month > 11) {
+        month = 0;
+        year += 1;
+      }
+      return { year, month };
+    });
+  }
+
+  function handleCalendarToday() {
+    const now = new Date();
+    setCalendarCursor({ year: now.getFullYear(), month: now.getMonth() });
+    setSelectedDate(localDateKey(now));
   }
 
   const joinRoom = useCallback(
@@ -558,6 +636,13 @@ export function MeetingsPage() {
           >
             {t("meetings.tabHistory")}
           </button>
+          <button
+            type="button"
+            className={activeTab === "calendar" ? "admin-tab active" : "admin-tab"}
+            onClick={() => setActiveTab("calendar")}
+          >
+            {t("meetings.tabCalendar")}
+          </button>
         </div>
 
         {activeTab === "recent" ? (
@@ -652,6 +737,42 @@ export function MeetingsPage() {
                 {historyLoading ? t("common.loading") : t("meetings.loadMore")}
               </button>
             ) : null}
+          </>
+        ) : null}
+
+        {activeTab === "calendar" ? (
+          <>
+            <MonthCalendarGrid
+              year={calendarCursor.year}
+              month={calendarCursor.month}
+              meetingsByDate={calendarMeetingsByDate}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              onNavigate={handleCalendarNavigate}
+              onToday={handleCalendarToday}
+            />
+            <div className="integration-connect-header">
+              <strong>
+                {new Intl.DateTimeFormat(i18n.language, { dateStyle: "full" }).format(new Date(`${selectedDate}T00:00:00`))}
+              </strong>
+              <button type="button" className="ghost-button" onClick={() => void loadCalendarMonth()}>
+                {t("signal.refresh")}
+              </button>
+            </div>
+            {calendarLoading ? (
+              <p className="muted">{t("common.loading")}</p>
+            ) : (calendarMeetingsByDate[selectedDate] || []).length === 0 ? (
+              <p className="muted">{t("meetings.calendarNoMeetingsForDay")}</p>
+            ) : (
+              <ul className="meeting-list">
+                {(calendarMeetingsByDate[selectedDate] || []).map((meeting) =>
+                  meeting.status === "cancelled" ||
+                  (meeting.scheduled_at && new Date(meeting.scheduled_at).getTime() <= Date.now())
+                    ? renderHistoryItem(meeting)
+                    : renderUpcomingItem(meeting),
+                )}
+              </ul>
+            )}
           </>
         ) : null}
       </div>

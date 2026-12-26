@@ -907,6 +907,99 @@ a {
   width: 100%;
 }
 
+.month-calendar {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.month-calendar-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.month-calendar-label {
+  flex: 1;
+  text-align: center;
+}
+
+.month-calendar-grid {
+  display: grid;
+  /* minmax(0, 1fr), not a bare 1fr: an 1fr-only track still grows to fit an
+     unconstrained descendant's intrinsic content width (e.g. a long
+     nowrap event title), which blows out that whole column instead of
+     letting the ellipsis truncation below actually clip it. */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.month-calendar-weekday {
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-bottom: 0.25rem;
+}
+
+.month-calendar-day {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-width: 0;
+  min-height: 72px;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.month-calendar-day-empty {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+
+.month-calendar-day.is-today {
+  border-color: var(--primary);
+}
+
+.month-calendar-day.is-selected {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.month-calendar-day-number {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.month-calendar-day-events {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.month-calendar-event {
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.month-calendar-event-more {
+  font-size: 0.7rem;
+  opacity: 0.7;
+}
+
 .integration-connect-button {
   display: inline-flex;
   width: fit-content;
