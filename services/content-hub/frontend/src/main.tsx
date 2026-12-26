@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, useLocation } from "react-router-dom";
 import { registerSW } from "virtual:pwa-register";
 
 import App from "./App";
@@ -45,6 +45,18 @@ function applyHostChrome(shop: boolean) {
 const shop = isShopHost();
 applyHostChrome(shop);
 
+// React Router's client-side navigation doesn't reset window scroll on its
+// own (unlike a full page load) - without this, clicking a nav link while
+// scrolled down on the previous page lands on the new page still scrolled
+// down instead of at the top.
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
 registerSW({
   immediate: true,
 });
@@ -54,6 +66,7 @@ const Root = shop ? ShopApp : App;
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <BrowserRouter>
+      <ScrollToTop />
       {shop ? (
         <Root />
       ) : (
