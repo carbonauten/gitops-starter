@@ -228,6 +228,8 @@ def _serialize(meeting: Meeting) -> dict[str, Any]:
         "room_name": meeting.room_name,
         "title": meeting.title,
         "description": meeting.description or "",
+        "agenda": meeting.agenda or "",
+        "notes": meeting.notes or "",
         "status": meeting.status or "scheduled",
         "created_by_id": meeting.created_by_id,
         "created_by_name": meeting.created_by_name,
@@ -282,6 +284,7 @@ def schedule_meeting(
     scheduled_at: datetime,
     duration_minutes: int = 30,
     description: str = "",
+    agenda: str = "",
     timezone_name: str = "UTC",
     attendee_emails: list[str] | None = None,
     recurrence_id: str | None = None,
@@ -304,6 +307,7 @@ def schedule_meeting(
         room_name=_new_room_name(),
         title=(title or "").strip()[:300] or "Meeting",
         description=(description or "").strip(),
+        agenda=(agenda or "").strip(),
         created_by_id=str(user.get("db_id") or user.get("id") or ""),
         created_by_name=str(user.get("name") or "User"),
         scheduled_at=scheduled_at,
@@ -366,6 +370,7 @@ def _apply_update_to_meeting(
     *,
     title: str | None,
     description: str | None,
+    agenda: str | None,
     scheduled_at: datetime | None,
     duration_minutes: int | None,
     timezone_name: str | None,
@@ -379,6 +384,8 @@ def _apply_update_to_meeting(
         meeting.title = title.strip()[:300] or "Meeting"
     if description is not None:
         meeting.description = description.strip()
+    if agenda is not None:
+        meeting.agenda = agenda.strip()
     if scheduled_at is not None:
         if scheduled_at.tzinfo is None:
             scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
@@ -409,6 +416,7 @@ def update_meeting(
     meeting_id: str,
     title: str | None = None,
     description: str | None = None,
+    agenda: str | None = None,
     scheduled_at: datetime | None = None,
     duration_minutes: int | None = None,
     timezone_name: str | None = None,
@@ -451,6 +459,7 @@ def update_meeting(
             target,
             title=title,
             description=description,
+            agenda=agenda,
             scheduled_at=target_scheduled_at,
             duration_minutes=duration_minutes,
             timezone_name=timezone_name,
@@ -474,6 +483,18 @@ def update_meeting(
     ]
     primary = next(instance for instance in instances if instance["meeting"]["id"] == meeting.id)
     return {**primary, "instances": instances}
+
+
+def set_meeting_notes(db: Session, *, meeting_id: str, notes: str) -> dict[str, Any]:
+    """Sets a meeting's post-meeting notes/minutes. Deliberately does not
+    call _assert_editable: notes are typically written during or after the
+    meeting, so they must stay settable regardless of scheduled_at or
+    status (including on a cancelled meeting, e.g. to record why)."""
+    meeting = get_meeting(db, meeting_id=meeting_id)
+    meeting.notes = (notes or "").strip()
+    db.commit()
+    db.refresh(meeting)
+    return _serialize(meeting)
 
 
 def set_meeting_external_ids(

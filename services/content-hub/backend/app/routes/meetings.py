@@ -29,6 +29,7 @@ from ..meeting_service import (
     resolve_recurrence_count,
     schedule_meeting,
     set_meeting_external_ids,
+    set_meeting_notes,
     update_meeting,
 )
 from ..mailbox_org_service import (
@@ -46,6 +47,7 @@ from ..roles import ADMIN_ROLES
 from ..schemas import (
     MeetingConflictCheckRequest,
     MeetingCreateRequest,
+    MeetingNotesUpdateRequest,
     MeetingScheduleRequest,
     MeetingUpdateRequest,
 )
@@ -269,6 +271,7 @@ async def _schedule_recurring_meetings(
             user=user,
             title=payload.title,
             description=payload.description,
+            agenda=payload.agenda,
             scheduled_at=occurrence_at,
             duration_minutes=payload.duration_minutes,
             timezone_name=payload.timezone,
@@ -325,6 +328,7 @@ async def meetings_schedule(
         user=user,
         title=payload.title,
         description=payload.description,
+        agenda=payload.agenda,
         scheduled_at=payload.scheduled_at,
         duration_minutes=payload.duration_minutes,
         timezone_name=payload.timezone,
@@ -472,6 +476,7 @@ async def meetings_update(
         meeting_id=meeting_id,
         title=payload.title,
         description=payload.description,
+        agenda=payload.agenda,
         scheduled_at=payload.scheduled_at,
         duration_minutes=payload.duration_minutes,
         timezone_name=payload.timezone,
@@ -497,6 +502,24 @@ async def meetings_update(
         "outlook_updated": outlook_updated,
         "mailbox_org_updated": mailbox_org_updated,
     }
+
+
+@router.patch("/{meeting_id}/notes")
+def meetings_update_notes(
+    meeting_id: str,
+    payload: MeetingNotesUpdateRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    # Deliberately does not call _assert_editable (via update_meeting) - notes
+    # may be written during or after the meeting, including on one that has
+    # already started, ended, or been cancelled. Same creator-or-it_master
+    # permission as every other meeting mutation, though.
+    row = get_meeting(db, meeting_id=meeting_id)
+    _require_meeting_permission(row, user)
+
+    meeting = set_meeting_notes(db, meeting_id=meeting_id, notes=payload.notes)
+    return {"meeting": meeting}
 
 
 async def _sync_calendar_for_cancel(db: Session, *, user: dict, instance: dict[str, Any]) -> tuple[bool, bool]:

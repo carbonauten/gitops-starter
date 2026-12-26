@@ -358,6 +358,14 @@ class Meeting(Base):
     # it keeps showing up in history/audit contexts.
     status: Mapped[str] = mapped_column(String(20), default="scheduled")
     description: Mapped[str] = mapped_column(Text, default="")
+    # Pre-meeting agenda, edited the same way as title/description (only
+    # while the meeting is still editable - see _assert_editable).
+    agenda: Mapped[str] = mapped_column(Text, default="")
+    # Post-meeting notes/minutes. Unlike every other field, these can be
+    # added or changed at any time, including after the meeting has started,
+    # ended, or even been cancelled - see set_meeting_notes, which
+    # deliberately skips _assert_editable.
+    notes: Mapped[str] = mapped_column(Text, default="")
     # IANA zone the organizer picked the meeting in (e.g. "Europe/Berlin");
     # scheduled_at itself always stays UTC - this is only used to render the
     # "configured time" alongside each viewer's own local time.

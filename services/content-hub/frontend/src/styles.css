@@ -889,6 +889,24 @@ a {
   background: var(--surface-muted);
 }
 
+.meeting-agenda {
+  white-space: pre-wrap;
+}
+
+.meeting-notes {
+  flex-basis: 100%;
+}
+
+.meeting-notes-editor {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.meeting-notes-editor textarea {
+  width: 100%;
+}
+
 .integration-connect-button {
   display: inline-flex;
   width: fit-content;
