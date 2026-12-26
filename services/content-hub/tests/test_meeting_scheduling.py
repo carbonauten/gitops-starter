@@ -140,13 +140,18 @@ def test_schedule_meeting_persists_attendees(db_session):
         attendee_emails=["anna@example.com", "ben@example.com"],
     )
 
-    assert meeting["attendees"] == ["anna@example.com", "ben@example.com"]
+    assert meeting["attendees"] == [
+        {"email": "anna@example.com", "status": "pending"},
+        {"email": "ben@example.com", "status": "pending"},
+    ]
     assert meeting["description"] == "Project kickoff"
     assert meeting["timezone"] == "Europe/Berlin"
     assert meeting["status"] == "scheduled"
 
     row = get_meeting(db_session, meeting_id=meeting["id"])
     assert sorted(a.email for a in row.attendees) == ["anna@example.com", "ben@example.com"]
+    assert all(a.response_token for a in row.attendees)
+    assert len({a.response_token for a in row.attendees}) == 2
 
 
 # --- update_meeting ----------------------------------------------------------

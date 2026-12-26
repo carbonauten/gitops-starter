@@ -410,6 +410,16 @@ class MeetingAttendee(Base):
     meeting_id: Mapped[str] = mapped_column(String(36), ForeignKey("meetings.id", ondelete="CASCADE"), index=True)
     email: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    # "pending" | "accepted" | "declined" | "tentative" - set by the attendee
+    # themselves via the token-link RSVP page (routes/meetings.py's public
+    # rsvp endpoints), never by the organizer.
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    # Unique, unguessable token identifying this one attendee row, used by
+    # the public (unauthenticated) RSVP link mailed to them - same
+    # token-in-URL pattern as routes/shop.py's order access_token and
+    # routes/auth.py's invite token. Generated once, at insert time, and
+    # never changes or needs to be looked up any other way.
+    response_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
 
 
 class ImapMailAccount(Base):

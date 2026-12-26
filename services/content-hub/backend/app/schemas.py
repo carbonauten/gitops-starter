@@ -129,6 +129,13 @@ class MeetingNotesUpdateRequest(BaseModel):
     notes: str = Field(default="", max_length=4000)
 
 
+class MeetingRsvpStatusRequest(BaseModel):
+    # Set by the attendee themselves via the public, unauthenticated
+    # token-link RSVP page - never "pending", which is only the initial
+    # default before anyone has responded.
+    status: Literal["accepted", "declined", "tentative"]
+
+
 class ArticleUpdate(BaseModel):
     title: Optional[str] = Field(default=None, max_length=500)
     content: Optional[str] = None

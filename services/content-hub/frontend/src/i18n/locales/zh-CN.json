@@ -496,6 +496,16 @@
     "passwordTooShort": "密码至少需要 8 个字符。",
     "passwordMismatch": "两次输入的密码不一致。"
   },
+  "meetingRsvp": {
+    "title": "会议邀请",
+    "description": "{{name}} 邀请你参加此会议。",
+    "invalid": "此邀请链接无效或已过期。",
+    "currentStatus": "你当前的状态：{{status}}",
+    "meetingCancelled": "此会议已取消。",
+    "accept": "接受",
+    "decline": "拒绝",
+    "tentative": "待定"
+  },
   "departments": {
     "unassigned": "未分配部门",
     "empty": "尚未创建部门。",
@@ -816,7 +826,13 @@
     "recurrenceScopeFollowing": "此会议及之后的所有会议",
     "recurrenceBadge": "系列",
     "recurrenceBadgeHint": "属于定期会议系列的一部分",
-    "recurrenceSeriesCreated": "已创建该系列的 {{count}} 个会议。"
+    "recurrenceSeriesCreated": "已创建该系列的 {{count}} 个会议。",
+    "rsvpStatus": {
+      "pending": "待回复",
+      "accepted": "已接受",
+      "declined": "已拒绝",
+      "tentative": "待定"
+    }
   },
   "mailboxOrg": {
     "eyebrow": "mailbox.org",

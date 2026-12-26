@@ -1042,6 +1042,11 @@ export async function sendSignalMessage(to: string, message: string): Promise<vo
   });
 }
 
+export type MeetingAttendeeStatus = {
+  email: string;
+  status: "pending" | "accepted" | "declined" | "tentative";
+};
+
 export type Meeting = {
   id: string;
   room_name: string;
@@ -1056,7 +1061,7 @@ export type Meeting = {
   scheduled_at?: string | null;
   duration_minutes?: number;
   timezone?: string;
-  attendees?: string[];
+  attendees?: MeetingAttendeeStatus[];
   url: string;
   domain: string;
   ics_url: string;
@@ -1210,6 +1215,34 @@ export async function cancelMeeting(id: string, scope: MeetingScope = "this"): P
   const params = new URLSearchParams({ scope });
   return request<CancelMeetingResult>(`/api/meetings/${id}/cancel?${params}`, {
     method: "POST",
+  });
+}
+
+export type MeetingRsvpInfo = {
+  title: string;
+  scheduled_at: string | null;
+  duration_minutes: number;
+  timezone: string;
+  organizer_name: string;
+  meeting_status: "scheduled" | "cancelled";
+  your_status: MeetingAttendeeStatus["status"];
+};
+
+// Public (unauthenticated) endpoints - the RSVP link is mailed directly to
+// an attendee, who may have no account at all, so these never go through
+// the authenticated `request` helper's auth-aware error handling the way
+// every other meeting endpoint above does.
+export async function fetchMeetingRsvp(token: string): Promise<MeetingRsvpInfo> {
+  return request<MeetingRsvpInfo>(`/api/meetings/rsvp/${encodeURIComponent(token)}`);
+}
+
+export async function submitMeetingRsvp(
+  token: string,
+  status: Exclude<MeetingAttendeeStatus["status"], "pending">,
+): Promise<MeetingRsvpInfo> {
+  return request<MeetingRsvpInfo>(`/api/meetings/rsvp/${encodeURIComponent(token)}`, {
+    method: "POST",
+    body: JSON.stringify({ status }),
   });
 }
 
