@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from app import meeting_service, mailbox_org_service, outlook_service
+from app import meeting_service, mailbox_org_service, outlook_service, signal_service
 from app.database import UserAccount
 from app.meeting_service import (
     cancel_meeting,
@@ -56,6 +56,16 @@ def _connect_mailbox_org(db_session, *, user_id, account="mike@mailbox.org", mai
         account_label=account,
         calendar_enabled=True,
         mail_enabled=mail_enabled,
+    )
+
+
+def _connect_signal(db_session, *, user_id, number="+491701234567"):
+    save_user_integration(
+        db_session,
+        user_id=user_id,
+        provider="signal",
+        access_token=number,
+        account_label=number,
     )
 
 
@@ -262,3 +272,95 @@ def test_send_meeting_reminder_is_idempotent_second_tick_never_resends(db_sessio
 
     due = find_meetings_needing_reminder(db_session, window_minutes=15)
     assert not any(m.id == meeting.id for m in due)
+
+
+# --- send_meeting_reminder: Signal "note to self" (organizer-only) ----------
+
+
+def test_send_meeting_reminder_sends_signal_to_organizer_when_connected(db_session, monkeypatch):
+    user, organizer = _make_organizer(db_session)
+    _connect_signal(db_session, user_id=organizer.id, number="+491701234567")
+    meeting = _schedule_due_meeting(db_session, user)
+
+    monkeypatch.setattr(signal_service, "signal_configured", lambda: True)
+    signal_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(signal_service, "send_signal_message", signal_mock)
+
+    sent = asyncio.run(send_meeting_reminder(db_session, meeting=meeting))
+
+    assert sent is True
+    signal_mock.assert_awaited_once()
+    assert signal_mock.await_args.kwargs["user_id"] == organizer.id
+    assert signal_mock.await_args.kwargs["to_number"] == "+491701234567"
+
+
+def test_send_meeting_reminder_skips_signal_when_organizer_not_connected(db_session, monkeypatch):
+    user, organizer = _make_organizer(db_session)
+    _connect_outlook(db_session, user_id=organizer.id)
+    meeting = _schedule_due_meeting(db_session, user)
+
+    monkeypatch.setattr(signal_service, "signal_configured", lambda: True)
+    signal_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(signal_service, "send_signal_message", signal_mock)
+    monkeypatch.setattr(outlook_service, "send_reminder_email", AsyncMock(return_value=True))
+
+    sent = asyncio.run(send_meeting_reminder(db_session, meeting=meeting))
+
+    assert sent is True
+    signal_mock.assert_not_awaited()
+
+
+def test_send_meeting_reminder_respects_disabled_signal_feature_flag(db_session, monkeypatch):
+    user, organizer = _make_organizer(db_session)
+    _connect_signal(db_session, user_id=organizer.id)
+    meeting = _schedule_due_meeting(db_session, user)
+
+    monkeypatch.setattr(signal_service, "signal_configured", lambda: True)
+    signal_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(signal_service, "send_signal_message", signal_mock)
+
+    from app.config import get_settings
+
+    get_settings().meeting_signal_reminders_enabled = False
+    try:
+        sent = asyncio.run(send_meeting_reminder(db_session, meeting=meeting))
+    finally:
+        get_settings().meeting_signal_reminders_enabled = True
+
+    assert sent is False
+    signal_mock.assert_not_awaited()
+
+
+def test_signal_reminder_failure_does_not_block_email_reminder(db_session, monkeypatch):
+    user, organizer = _make_organizer(db_session)
+    _connect_outlook(db_session, user_id=organizer.id)
+    _connect_signal(db_session, user_id=organizer.id)
+    meeting = _schedule_due_meeting(db_session, user)
+
+    monkeypatch.setattr(signal_service, "signal_configured", lambda: True)
+    monkeypatch.setattr(signal_service, "send_signal_message", AsyncMock(side_effect=RuntimeError("boom")))
+    outlook_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(outlook_service, "send_reminder_email", outlook_mock)
+
+    sent = asyncio.run(send_meeting_reminder(db_session, meeting=meeting))
+
+    assert sent is True
+    outlook_mock.assert_awaited_once()
+
+
+def test_email_reminder_failure_does_not_block_signal_reminder(db_session, monkeypatch):
+    user, organizer = _make_organizer(db_session)
+    _connect_outlook(db_session, user_id=organizer.id)
+    _connect_signal(db_session, user_id=organizer.id)
+    meeting = _schedule_due_meeting(db_session, user)
+
+    monkeypatch.setattr(signal_service, "signal_configured", lambda: True)
+    signal_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(signal_service, "send_signal_message", signal_mock)
+    monkeypatch.setattr(outlook_service, "send_reminder_email", AsyncMock(side_effect=RuntimeError("graph down")))
+    monkeypatch.setattr(mailbox_org_service, "send_reminder_email", Mock(return_value=False))
+
+    sent = asyncio.run(send_meeting_reminder(db_session, meeting=meeting))
+
+    assert sent is True
+    signal_mock.assert_awaited_once()
