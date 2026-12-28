@@ -185,6 +185,36 @@ def delete_account_route(
     return Response(status_code=204)
 
 
+@router.post("/accounts/{account_id}/test")
+def test_account_route(
+    account_id: str,
+    db: Session = Depends(get_db),
+    _user: dict = Depends(require_it_master),
+) -> dict:
+    """Re-check a saved mailbox with its stored credentials. Lets the UI show
+    a per-mailbox "connected / password wrong" status - the usual failure
+    after someone changes the mailbox password in Strato webmail, which this
+    platform has no way to notice on its own."""
+    creds = get_imap_credentials(db, account_id)
+    try:
+        test_connection(
+            host=creds.host,
+            port=creds.port,
+            use_ssl=creds.use_ssl,
+            username=creds.username,
+            password=creds.password,
+            folder=creds.folder,
+        )
+    except HTTPException as exc:
+        # A failed check is an expected answer here, not a request error:
+        # return the reason code so the UI can tell "wrong password" (offer
+        # to enter the new one) apart from "server unreachable".
+        if exc.status_code == 502 and isinstance(exc.detail, str) and exc.detail.startswith("imap_"):
+            return {"ok": False, "error": exc.detail}
+        raise
+    return {"ok": True, "error": None}
+
+
 @router.get("/accounts/{account_id}/folders")
 def get_folders_route(
     account_id: str,

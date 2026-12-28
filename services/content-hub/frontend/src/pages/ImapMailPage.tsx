@@ -23,6 +23,7 @@ import {
   saveStratoAutomationConfig,
   saveStratoKnownDomains,
   sendImapMail,
+  testImapAccount,
   StratoAutomationApiError,
   summarizeImapMessage,
   translateImapMailMessage,
@@ -56,6 +57,40 @@ function formatDateTime(iso: string | null | undefined, locale: string): string 
   }).format(date);
 }
 
+// Strato is the provider this page is built for, so its settings are the
+// form's defaults: connecting a mailbox only needs address + password.
+const STRATO_IMAP_HOST = "imap.strato.de";
+const STRATO_IMAP_PORT = "993";
+const DEFAULT_FOLDER = "INBOX";
+const SELECTED_ACCOUNT_KEY = "imapMail.selectedAccountId";
+
+type AccountStatus = { state: "checking" | "ok" | "failed"; reason?: string; message?: string };
+
+// Reason codes from POST /accounts/{id}/test, mapped to page-specific texts.
+const STATUS_REASON_KEYS: Record<string, string> = {
+  imap_login_failed: "imapMail.statusLoginFailed",
+  imap_connect_failed: "imapMail.statusConnectFailed",
+  imap_folder_not_found: "imapMail.statusFolderMissing",
+};
+
+function readStoredAccountId(): string {
+  try {
+    return window.localStorage.getItem(SELECTED_ACCOUNT_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function scrollToAccountForm(focusField?: "password" | "username") {
+  // After the panel re-renders, bring the connect form into view so a click
+  // on "Connect mailbox" / "Update password" never leaves the user hunting
+  // for the form further down the page.
+  window.setTimeout(() => {
+    document.getElementById("imap-account-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (focusField) document.getElementById(`imap-account-${focusField}`)?.focus({ preventScroll: true });
+  }, 50);
+}
+
 function generatePassword(length = 16): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#%^*";
   const bytes = new Uint8Array(length);
@@ -85,13 +120,16 @@ export function ImapMailPage() {
   }, [accounts, stratoStatus]);
 
   const [label, setLabel] = useState("");
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState("993");
+  const [host, setHost] = useState(STRATO_IMAP_HOST);
+  const [port, setPort] = useState(STRATO_IMAP_PORT);
   const [useSsl, setUseSsl] = useState(true);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [folder, setFolder] = useState("INBOX");
   const [showSmtpAdvanced, setShowSmtpAdvanced] = useState(false);
+  const [showServerSettings, setShowServerSettings] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<Record<string, AccountStatus>>({});
   const [smtpHost, setSmtpHost] = useState("");
   const [smtpPort, setSmtpPort] = useState("");
   const [smtpUseSsl, setSmtpUseSsl] = useState<"" | "true" | "false">("");
@@ -174,7 +212,8 @@ export function ImapMailPage() {
         setShowAccountPanel(true);
       }
       if (!selectedAccountId && list.length > 0) {
-        setSelectedAccountId(list[0].id);
+        const stored = readStoredAccountId();
+        setSelectedAccountId(list.some((entry) => entry.id === stored) ? stored : list[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -268,6 +307,11 @@ export function ImapMailPage() {
     setSelectedFolder("");
     setFolders([]);
     if (!selectedAccountId) return;
+    try {
+      window.localStorage.setItem(SELECTED_ACCOUNT_KEY, selectedAccountId);
+    } catch {
+      // Private mode / blocked storage: just don't remember the choice.
+    }
     // Pre-select the account's configured default folder once the list
     // loads, so the dropdown doesn't silently show "whatever the server
     // listed first" while selectedFolder (sent to the API) stays "".
@@ -297,6 +341,17 @@ export function ImapMailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAccountId, selectedFolder, loadMessages]);
 
+  // Opening the management panel re-checks every saved mailbox once, so a
+  // password changed in Strato webmail shows up as "failed" right here
+  // instead of as a vague error the next time someone opens the inbox.
+  useEffect(() => {
+    if (!showAccountPanel || accounts.length === 0 || accounts.length > 10) return;
+    for (const account of accounts) {
+      if (!accountStatus[account.id]) void handleTestAccount(account.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAccountPanel, accounts]);
+
   async function handleCreateAccount(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -308,23 +363,27 @@ export function ImapMailPage() {
         smtp_port: smtpPort.trim() ? Number(smtpPort) : null,
         smtp_use_ssl: smtpUseSsl === "" ? null : smtpUseSsl === "true",
       };
+      // Label is optional in the form: the address itself is the most
+      // recognisable name for a mailbox, so fall back to it.
+      const cleanUsername = username.trim();
+      const effectiveLabel = label.trim() || cleanUsername;
       const account = editingAccountId
         ? await updateImapAccount(editingAccountId, {
-            label,
-            host,
+            label: effectiveLabel,
+            host: host.trim(),
             port: Number(port) || 993,
             use_ssl: useSsl,
-            username,
+            username: cleanUsername,
             password,
             folder,
             ...smtpPayload,
           })
         : await createImapAccount({
-            label,
-            host,
+            label: effectiveLabel,
+            host: host.trim(),
             port: Number(port) || 993,
             use_ssl: useSsl,
-            username,
+            username: cleanUsername,
             password,
             folder,
             ...smtpPayload,
@@ -334,18 +393,8 @@ export function ImapMailPage() {
           ? t("imapMail.accountUpdated", { label: account.label })
           : t("imapMail.accountCreated", { label: account.label }),
       );
-      setEditingAccountId(null);
-      setLabel("");
-      setHost("");
-      setPort("993");
-      setUseSsl(true);
-      setUsername("");
-      setPassword("");
-      setFolder("INBOX");
-      setSmtpHost("");
-      setSmtpPort("");
-      setSmtpUseSsl("");
-      setShowSmtpAdvanced(false);
+      resetAccountForm();
+      setAccountStatus((current) => ({ ...current, [account.id]: { state: "ok" } }));
       await reloadAccounts();
       setSelectedAccountId(account.id);
       setShowAccountPanel(false);
@@ -356,7 +405,7 @@ export function ImapMailPage() {
     }
   }
 
-  function handleEditAccount(account: ImapAccount) {
+  function handleEditAccount(account: ImapAccount, focusPassword = false) {
     setEditingAccountId(account.id);
     setLabel(account.label);
     setHost(account.host);
@@ -368,24 +417,69 @@ export function ImapMailPage() {
     setSmtpHost(account.smtp_host || "");
     setSmtpPort(account.smtp_port ? String(account.smtp_port) : "");
     setSmtpUseSsl(account.smtp_use_ssl === null ? "" : account.smtp_use_ssl ? "true" : "false");
-    setShowSmtpAdvanced(Boolean(account.smtp_host || account.smtp_port || account.smtp_use_ssl !== null));
+    const hasSmtpOverride = Boolean(account.smtp_host || account.smtp_port || account.smtp_use_ssl !== null);
+    setShowSmtpAdvanced(hasSmtpOverride);
+    setShowServerSettings(
+      hasSmtpOverride ||
+        account.host !== STRATO_IMAP_HOST ||
+        String(account.port) !== STRATO_IMAP_PORT ||
+        !account.use_ssl ||
+        (account.folder || DEFAULT_FOLDER) !== DEFAULT_FOLDER,
+    );
+    setShowPassword(false);
     setError("");
     setNotice("");
+    setShowAccountPanel(true);
+    scrollToAccountForm(focusPassword ? "password" : undefined);
   }
 
-  function handleCancelEdit() {
+  function resetAccountForm() {
     setEditingAccountId(null);
     setLabel("");
-    setHost("");
-    setPort("993");
+    setHost(STRATO_IMAP_HOST);
+    setPort(STRATO_IMAP_PORT);
     setUseSsl(true);
     setUsername("");
     setPassword("");
-    setFolder("INBOX");
+    setShowPassword(false);
+    setFolder(DEFAULT_FOLDER);
     setSmtpHost("");
     setSmtpPort("");
     setSmtpUseSsl("");
     setShowSmtpAdvanced(false);
+    setShowServerSettings(false);
+  }
+
+  function handleCancelEdit() {
+    resetAccountForm();
+  }
+
+  function openConnectForm() {
+    if (editingAccountId) resetAccountForm();
+    setShowAccountPanel(true);
+    scrollToAccountForm("username");
+  }
+
+  async function handleTestAccount(accountId: string) {
+    setAccountStatus((current) => ({ ...current, [accountId]: { state: "checking" } }));
+    try {
+      const result = await testImapAccount(accountId);
+      setAccountStatus((current) => ({
+        ...current,
+        [accountId]: result.ok
+          ? { state: "ok" }
+          : {
+              state: "failed",
+              reason: result.error || "",
+              message: t(STATUS_REASON_KEYS[result.error || ""] || "imapMail.statusFailed"),
+            },
+      }));
+    } catch (err) {
+      setAccountStatus((current) => ({
+        ...current,
+        [accountId]: { state: "failed", message: err instanceof Error ? err.message : t("common.error") },
+      }));
+    }
   }
 
   async function handleDeleteAccount(accountId: string, accountLabel: string) {
@@ -824,9 +918,14 @@ export function ImapMailPage() {
           <h1>{t("imapMail.title")}</h1>
           <p className="muted">{t("imapMail.subtitle")}</p>
         </div>
-        <button type="button" className="ghost-button" onClick={() => setShowAccountPanel((value) => !value)}>
-          {showAccountPanel ? t("imapMail.hideAccounts") : t("imapMail.manageAccounts")}
-        </button>
+        <div className="row-actions">
+          <button type="button" className="primary-button" onClick={openConnectForm}>
+            {t("imapMail.connectButton")}
+          </button>
+          <button type="button" className="ghost-button" onClick={() => setShowAccountPanel((value) => !value)}>
+            {showAccountPanel ? t("imapMail.hideAccounts") : t("imapMail.manageAccounts")}
+          </button>
+        </div>
       </header>
 
       {error ? <p className="error-text">{error}</p> : null}
@@ -849,10 +948,47 @@ export function ImapMailPage() {
                 {accounts.map((account) => (
                   <article key={account.id} className="list-card">
                     <div>
-                      <h2>{account.label}</h2>
+                      <h2>
+                        {account.label}{" "}
+                        {accountStatus[account.id] ? (
+                          <span
+                            className={
+                              accountStatus[account.id].state === "ok"
+                                ? "integration-badge integration-badge-connected"
+                                : accountStatus[account.id].state === "failed"
+                                  ? "integration-badge integration-badge-error"
+                                  : "integration-badge"
+                            }
+                          >
+                            {accountStatus[account.id].state === "ok"
+                              ? t("imapMail.statusOk")
+                              : accountStatus[account.id].state === "failed"
+                                ? t("imapMail.statusFailed")
+                                : t("imapMail.statusChecking")}
+                          </span>
+                        ) : null}
+                      </h2>
                       <p className="muted">
-                        {account.username} · {account.host}:{account.port} · {account.folder}
+                        {account.label !== account.username ? `${account.username} · ` : ""}
+                        {account.host}:{account.port} · {account.folder}
                       </p>
+                      {accountStatus[account.id]?.state === "failed" ? (
+                        <div className="imap-account-problem" role="alert">
+                          <p className="error-text">{accountStatus[account.id].message}</p>
+                          {accountStatus[account.id].reason === "imap_login_failed" ? (
+                            <>
+                              <p className="muted">{t("imapMail.passwordChangedHint")}</p>
+                              <button
+                                type="button"
+                                className="primary-button"
+                                onClick={() => handleEditAccount(account, true)}
+                              >
+                                {t("imapMail.updatePassword")}
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      ) : null}
                       {setupGuideAccountId === account.id ? (
                         <div className="setup-guide">
                           <h3>{t("imapMail.setupGuideTitle", { email: account.username })}</h3>
@@ -885,6 +1021,14 @@ export function ImapMailPage() {
                       <button
                         type="button"
                         className="ghost-button"
+                        disabled={accountStatus[account.id]?.state === "checking"}
+                        onClick={() => void handleTestAccount(account.id)}
+                      >
+                        {t("imapMail.testAccount")}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-button"
                         onClick={() => setSetupGuideAccountId(setupGuideAccountId === account.id ? null : account.id)}
                       >
                         {t("imapMail.setupGuideToggle")}
@@ -907,6 +1051,174 @@ export function ImapMailPage() {
             </div>
           ) : null}
 
+          <div className="integration-connect-block" id="imap-account-form">
+            <div className="integration-connect-header">
+              <strong>{editingAccountId ? t("imapMail.editTitle") : t("imapMail.createTitle")}</strong>
+            </div>
+            <p className="muted">{editingAccountId ? t("imapMail.editHint") : t("imapMail.createHint")}</p>
+            <form className="entra-setup-form" onSubmit={(event) => void handleCreateAccount(event)}>
+              <label>
+                {t("imapMail.emailAddress")}
+                <input
+                  id="imap-account-username"
+                  type="email"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  placeholder="vorname.nachname@elphen.ag"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <label>
+                {t("imapMail.password")}
+                <div className="row-actions imap-password-row">
+                  <input
+                    id="imap-account-password"
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder={editingAccountId ? t("imapMail.passwordKeep") : t("imapMail.passwordPlaceholder")}
+                    required={!editingAccountId}
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((value) => !value)}
+                  >
+                    {showPassword ? t("imapMail.hidePassword") : t("imapMail.showPassword")}
+                  </button>
+                </div>
+              </label>
+              <label>
+                {t("imapMail.labelOptional")}
+                <input
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                  placeholder={username.trim() || t("imapMail.labelPlaceholder")}
+                  autoComplete="off"
+                />
+              </label>
+
+              {!showServerSettings ? (
+                <p className="muted">{t("imapMail.stratoDefaultsNote")}</p>
+              ) : null}
+              <button
+                type="button"
+                className="ghost-button"
+                aria-expanded={showServerSettings}
+                onClick={() => setShowServerSettings((value) => !value)}
+              >
+                {showServerSettings ? t("imapMail.serverSettingsHide") : t("imapMail.serverSettingsShow")}
+              </button>
+
+              {showServerSettings ? (
+                <>
+              <div className="row-actions">
+                <label>
+                  {t("imapMail.host")}
+                  <input
+                    value={host}
+                    onChange={(event) => setHost(event.target.value)}
+                    placeholder="imap.strato.de"
+                    required
+                    autoComplete="off"
+                  />
+                </label>
+                <label>
+                  {t("imapMail.port")}
+                  <input
+                    type="number"
+                    value={port}
+                    onChange={(event) => setPort(event.target.value)}
+                    min={1}
+                    max={65535}
+                    required
+                  />
+                </label>
+              </div>
+              <label className="checkbox-row">
+                <input type="checkbox" checked={useSsl} onChange={(event) => setUseSsl(event.target.checked)} />
+                {t("imapMail.useSsl")}
+              </label>
+              <label>
+                {t("imapMail.folder")}
+                <input value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="INBOX" />
+              </label>
+
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setShowSmtpAdvanced((value) => !value)}
+              >
+                {showSmtpAdvanced ? t("imapMail.smtpAdvancedHide") : t("imapMail.smtpAdvancedShow")}
+              </button>
+              {showSmtpAdvanced ? (
+                <>
+                  <p className="muted">{t("imapMail.smtpAdvancedHint")}</p>
+                  <div className="row-actions">
+                    <label>
+                      {t("imapMail.smtpHost")}
+                      <input
+                        value={smtpHost}
+                        onChange={(event) => setSmtpHost(event.target.value)}
+                        placeholder="smtp.strato.de"
+                        autoComplete="off"
+                      />
+                    </label>
+                    <label>
+                      {t("imapMail.smtpPort")}
+                      <input
+                        type="number"
+                        value={smtpPort}
+                        onChange={(event) => setSmtpPort(event.target.value)}
+                        min={1}
+                        max={65535}
+                        placeholder="465"
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    {t("imapMail.smtpUseSsl")}
+                    <select
+                      value={smtpUseSsl}
+                      onChange={(event) => setSmtpUseSsl(event.target.value as "" | "true" | "false")}
+                    >
+                      <option value="">{t("imapMail.smtpUseSslAuto")}</option>
+                      <option value="true">{t("imapMail.smtpUseSslYes")}</option>
+                      <option value="false">{t("imapMail.smtpUseSslNo")}</option>
+                    </select>
+                  </label>
+                </>
+              ) : null}
+                </>
+              ) : null}
+
+              <p className="muted">{t("imapMail.testHint")}</p>
+              <div className="row-actions">
+                <button type="submit" className="primary-button" disabled={busy}>
+                  {busy
+                    ? t("imapMail.testing")
+                    : editingAccountId
+                      ? t("imapMail.saveAccount")
+                      : t("imapMail.createAccount")}
+                </button>
+                {editingAccountId ? (
+                  <button type="button" className="ghost-button" disabled={busy} onClick={handleCancelEdit}>
+                    {t("imapMail.cancelEdit")}
+                  </button>
+                ) : null}
+              </div>
+            </form>
+          </div>
+
+          <details className="integration-connect-block imap-create-section">
+            <summary>
+              <strong>{t("imapMail.createSectionTitle")}</strong>
+              <span className="muted"> — {t("imapMail.createSectionHint")}</span>
+            </summary>
           <div className="integration-connect-block">
             <div className="integration-connect-header">
               <strong>{t("imapMail.newMailboxTitle")}</strong>
@@ -1220,138 +1532,7 @@ export function ImapMailPage() {
             </div>
           ) : null}
 
-          <div className="integration-connect-block">
-            <div className="integration-connect-header">
-              <strong>{editingAccountId ? t("imapMail.editTitle") : t("imapMail.createTitle")}</strong>
-            </div>
-            <p className="muted">{editingAccountId ? t("imapMail.editHint") : t("imapMail.createHint")}</p>
-            <form className="entra-setup-form" onSubmit={(event) => void handleCreateAccount(event)}>
-              <label>
-                {t("imapMail.label")}
-                <input
-                  value={label}
-                  onChange={(event) => setLabel(event.target.value)}
-                  placeholder="info@elphen.ag"
-                  required
-                  autoComplete="off"
-                />
-              </label>
-              <div className="row-actions">
-                <label>
-                  {t("imapMail.host")}
-                  <input
-                    value={host}
-                    onChange={(event) => setHost(event.target.value)}
-                    placeholder="imap.strato.de"
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-                <label>
-                  {t("imapMail.port")}
-                  <input
-                    type="number"
-                    value={port}
-                    onChange={(event) => setPort(event.target.value)}
-                    min={1}
-                    max={65535}
-                    required
-                  />
-                </label>
-              </div>
-              <label className="checkbox-row">
-                <input type="checkbox" checked={useSsl} onChange={(event) => setUseSsl(event.target.checked)} />
-                {t("imapMail.useSsl")}
-              </label>
-              <label>
-                {t("imapMail.username")}
-                <input
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="info@elphen.ag"
-                  required
-                  autoComplete="off"
-                />
-              </label>
-              <label>
-                {t("imapMail.password")}
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder={editingAccountId ? t("imapMail.passwordKeep") : ""}
-                  required={!editingAccountId}
-                  autoComplete="new-password"
-                />
-              </label>
-              <label>
-                {t("imapMail.folder")}
-                <input value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="INBOX" />
-              </label>
-
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={() => setShowSmtpAdvanced((value) => !value)}
-              >
-                {showSmtpAdvanced ? t("imapMail.smtpAdvancedHide") : t("imapMail.smtpAdvancedShow")}
-              </button>
-              {showSmtpAdvanced ? (
-                <>
-                  <p className="muted">{t("imapMail.smtpAdvancedHint")}</p>
-                  <div className="row-actions">
-                    <label>
-                      {t("imapMail.smtpHost")}
-                      <input
-                        value={smtpHost}
-                        onChange={(event) => setSmtpHost(event.target.value)}
-                        placeholder="smtp.strato.de"
-                        autoComplete="off"
-                      />
-                    </label>
-                    <label>
-                      {t("imapMail.smtpPort")}
-                      <input
-                        type="number"
-                        value={smtpPort}
-                        onChange={(event) => setSmtpPort(event.target.value)}
-                        min={1}
-                        max={65535}
-                        placeholder="465"
-                      />
-                    </label>
-                  </div>
-                  <label>
-                    {t("imapMail.smtpUseSsl")}
-                    <select
-                      value={smtpUseSsl}
-                      onChange={(event) => setSmtpUseSsl(event.target.value as "" | "true" | "false")}
-                    >
-                      <option value="">{t("imapMail.smtpUseSslAuto")}</option>
-                      <option value="true">{t("imapMail.smtpUseSslYes")}</option>
-                      <option value="false">{t("imapMail.smtpUseSslNo")}</option>
-                    </select>
-                  </label>
-                </>
-              ) : null}
-
-              <p className="muted">{t("imapMail.testHint")}</p>
-              <div className="row-actions">
-                <button type="submit" className="primary-button" disabled={busy}>
-                  {busy
-                    ? t("imapMail.testing")
-                    : editingAccountId
-                      ? t("imapMail.saveAccount")
-                      : t("imapMail.createAccount")}
-                </button>
-                {editingAccountId ? (
-                  <button type="button" className="ghost-button" disabled={busy} onClick={handleCancelEdit}>
-                    {t("imapMail.cancelEdit")}
-                  </button>
-                ) : null}
-              </div>
-            </form>
-          </div>
+          </details>
         </>
       ) : null}
 
@@ -1457,7 +1638,23 @@ export function ImapMailPage() {
             </label>
           </div>
 
-          {mailError ? <p className="error-text">{mailError}</p> : null}
+          {mailError ? (
+            <div className="row-actions" role="alert">
+              <p className="error-text">{mailError}</p>
+              {accounts.find((entry) => entry.id === selectedAccountId) ? (
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => {
+                    const account = accounts.find((entry) => entry.id === selectedAccountId);
+                    if (account) handleEditAccount(account, true);
+                  }}
+                >
+                  {t("imapMail.mailErrorFix")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="outlook-mail-layout">
             <div className="outlook-mail-list-pane">
               {loadingMessages ? <p className="muted">{t("common.loading")}</p> : null}
