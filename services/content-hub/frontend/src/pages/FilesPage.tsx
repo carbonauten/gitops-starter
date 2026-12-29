@@ -420,6 +420,17 @@ export function FilesPage() {
       <div className="file-browser">
         <aside className="file-browser-sidebar">
           <h2>{t("files.foldersTitle")}</h2>
+          {source === "platform" ? (
+            <button
+              type="button"
+              className={
+                currentItemId === "root" ? "file-folder-node file-folder-node-all active" : "file-folder-node file-folder-node-all"
+              }
+              onClick={() => openFolder("root")}
+            >
+              📄 {t("files.allFiles")}
+            </button>
+          ) : null}
           {browse?.breadcrumbs?.length ? (
             <div className="file-breadcrumbs">
               {browse.breadcrumbs.map((crumb, index) => (
