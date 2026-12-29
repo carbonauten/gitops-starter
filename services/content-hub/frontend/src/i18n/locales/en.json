@@ -836,6 +836,7 @@
       "all": "All (IT master)",
       "title": "Permissions for {{name}}",
       "itMasterHint": "IT masters automatically have every permission.",
+      "selfHint": "Only an IT master can change your own permissions.",
       "shopAccess": "Shop management",
       "certApproval": "Certificate approval",
       "articleApproval": "Article approval",

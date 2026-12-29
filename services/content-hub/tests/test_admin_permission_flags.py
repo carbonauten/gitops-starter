@@ -141,3 +141,69 @@ def test_unknown_permission_flag_slug_returns_404(it_auth_client):
         json={"enabled": True},
     )
     assert response.status_code == 404
+
+
+def test_employee_manager_cannot_grant_flags_they_do_not_hold(it_auth_client):
+    manager = _create_delegate(it_auth_client, "hr-grant-limit@example.com", can_manage_employees=True)
+    target = _create_delegate(it_auth_client, "grant-target@example.com")
+    _login_as(it_auth_client, manager["email"])
+
+    self_grant = it_auth_client.patch(
+        f"/api/user/users/{manager['db_id']}/permissions/m365-management",
+        json={"enabled": True},
+    )
+    assert self_grant.status_code == 403
+
+    other_grant = it_auth_client.patch(
+        f"/api/user/users/{target['db_id']}/permissions/imap-management",
+        json={"enabled": True},
+    )
+    assert other_grant.status_code == 403
+
+    created = it_auth_client.post(
+        "/api/user/users",
+        json={
+            "email": "puppet-m365@example.com",
+            "name": "Puppet",
+            "password": PASSWORD,
+            "role": "editor",
+            "can_manage_m365": True,
+        },
+    )
+    assert created.status_code == 403
+
+
+def test_employee_manager_can_grant_a_flag_they_already_hold(it_auth_client):
+    manager = _create_delegate(
+        it_auth_client,
+        "hr-and-imap@example.com",
+        can_manage_employees=True,
+        can_manage_imap=True,
+    )
+    target = _create_delegate(it_auth_client, "imap-delegate@example.com")
+    _login_as(it_auth_client, manager["email"])
+
+    granted = it_auth_client.patch(
+        f"/api/user/users/{target['db_id']}/permissions/imap-management",
+        json={"enabled": True},
+    )
+    assert granted.status_code == 200
+    assert granted.json()["user"]["can_manage_imap"] is True
+
+
+def test_employee_manager_cannot_delete_it_master_group_mapping(it_auth_client):
+    created = it_auth_client.post(
+        "/api/user/group-mappings",
+        json={"entra_group_id": "grp-it-lock", "entra_group_name": "IT", "role": "it_master"},
+    )
+    assert created.status_code == 200
+    mapping_id = created.json()["mapping"]["id"]
+
+    manager = _create_delegate(it_auth_client, "hr-mapping-delete@example.com", can_manage_employees=True)
+    _login_as(it_auth_client, manager["email"])
+
+    deleted = it_auth_client.delete(f"/api/user/group-mappings/{mapping_id}")
+    assert deleted.status_code == 403
+
+    listing = it_auth_client.get("/api/user/group-mappings")
+    assert any(row["id"] == mapping_id for row in listing.json()["mappings"])

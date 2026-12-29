@@ -101,6 +101,15 @@ def require_m365_manager(user: dict[str, Any] = Depends(get_current_user)) -> di
     return user
 
 
+def require_m365_or_employee_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    role = user.get("role") or ""
+    if can_manage_m365(role, user.get("can_manage_m365")) or can_manage_employees(
+        role, user.get("can_manage_employees")
+    ):
+        return user
+    raise HTTPException(status_code=403, detail="forbidden")
+
+
 def require_mail_server_manager(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     if not can_manage_mail_server(user.get("role") or "", user.get("can_manage_mail_server")):
         raise HTTPException(status_code=403, detail="forbidden")

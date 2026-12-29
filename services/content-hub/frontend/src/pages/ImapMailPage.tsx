@@ -42,6 +42,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ImapComposeModal } from "../components/ImapComposeModal";
 import { LoadingState } from "../components/LoadingState";
 import { StratoCaptchaModal } from "../components/StratoCaptchaModal";
+import { usePermissions } from "../hooks/usePermissions";
 
 function replySubjectPrefill(subject: string): string {
   return /^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`;
@@ -100,6 +101,7 @@ function generatePassword(length = 16): string {
 
 export function ImapMailPage() {
   const { t, i18n } = useTranslation();
+  const { isItMaster } = usePermissions();
   const [accounts, setAccounts] = useState<ImapAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -232,7 +234,7 @@ export function ImapMailPage() {
 
   useEffect(() => {
     void reloadAccounts();
-    void reloadStratoStatus();
+    if (isItMaster) void reloadStratoStatus();
     void (async () => {
       try {
         setAiAvailable((await fetchAiStatus()).available);
@@ -241,7 +243,7 @@ export function ImapMailPage() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isItMaster]);
 
   useEffect(() => {
     if (stratoStatus?.configured && mailboxList === null && !mailboxListLoading) {
@@ -345,7 +347,7 @@ export function ImapMailPage() {
   // password changed in Strato webmail shows up as "failed" right here
   // instead of as a vague error the next time someone opens the inbox.
   useEffect(() => {
-    if (!showAccountPanel || accounts.length === 0 || accounts.length > 10) return;
+    if (!showAccountPanel || accounts.length === 0) return;
     for (const account of accounts) {
       if (!accountStatus[account.id]) void handleTestAccount(account.id);
     }
@@ -1214,6 +1216,7 @@ export function ImapMailPage() {
             </form>
           </div>
 
+          {isItMaster ? (
           <details className="integration-connect-block imap-create-section">
             <summary>
               <strong>{t("imapMail.createSectionTitle")}</strong>
@@ -1533,6 +1536,7 @@ export function ImapMailPage() {
           ) : null}
 
           </details>
+          ) : null}
         </>
       ) : null}
 

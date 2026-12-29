@@ -460,6 +460,7 @@
       "all": "全部（IT 主管理员）",
       "title": "{{name}} 的权限",
       "itMasterHint": "IT 主管理员自动拥有所有权限。",
+      "selfHint": "只有 IT 主管理员可以更改您自己的权限。",
       "shopAccess": "商店管理",
       "certApproval": "证书审批权限",
       "articleApproval": "文章审批权限",
