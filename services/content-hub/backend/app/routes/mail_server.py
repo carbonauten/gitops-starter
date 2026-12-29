@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..audit_service import log_audit
 from ..database import get_db
-from ..dependencies import require_it_master
+from ..dependencies import require_mail_server_manager
 from ..mailcow_config_service import clear_stored_mailcow_config, save_mailcow_config
 from ..mailcow_service import create_mailbox, delete_mailbox, list_mailboxes, mailcow_status
 
@@ -32,7 +32,7 @@ class MailboxCreate(BaseModel):
 @router.get("/status")
 def get_mail_server_status(
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_mail_server_manager),
 ) -> dict:
     return mailcow_status(db)
 
@@ -41,7 +41,7 @@ def get_mail_server_status(
 def put_mail_server_config(
     payload: MailcowConfigSave,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_mail_server_manager),
 ) -> dict:
     status = save_mailcow_config(
         db,
@@ -57,7 +57,7 @@ def put_mail_server_config(
 @router.delete("/config")
 def delete_mail_server_config(
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_mail_server_manager),
 ) -> dict:
     status = clear_stored_mailcow_config(db)
     log_audit(db, entity_type="mail_server", entity_id="config", action="cleared", actor=user)
@@ -68,7 +68,7 @@ def delete_mail_server_config(
 def get_mailboxes(
     domain: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_mail_server_manager),
 ) -> dict:
     return {"mailboxes": list_mailboxes(db, domain=domain or "")}
 
@@ -77,7 +77,7 @@ def get_mailboxes(
 def post_mailbox(
     payload: MailboxCreate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_mail_server_manager),
 ) -> dict:
     mailbox = create_mailbox(
         db,
@@ -101,7 +101,7 @@ def post_mailbox(
 def delete_mailbox_route(
     email: str,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_mail_server_manager),
 ):
     delete_mailbox(db, email=email)
     log_audit(db, entity_type="mail_server", entity_id=email, action="mailbox_deleted", actor=user)

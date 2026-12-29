@@ -96,9 +96,13 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     canManageWordpress,
     canApprove,
     canApproveCertificates,
-    isItMaster,
-  } =
-    usePermissions();
+    canManageEmployees,
+    canManageM365,
+    canManageMailServer,
+    canManageImap,
+    canManageDevices,
+    canViewAuditLog,
+  } = usePermissions();
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [expiringSoon, setExpiringSoon] = useState(0);
 
@@ -124,10 +128,10 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     { to: "/files", label: t("nav.files"), icon: "▣" },
     { to: "/libreoffice", label: t("nav.libreoffice"), icon: "▦" },
     // Strato is the main mail server, so its mailbox page sits where the
-    // Outlook one used to. The page is IT-master only (MasterRoute); everyone
-    // else keeps Outlook in this spot. For IT masters Outlook moves down to
-    // the administration section, next to the other mail-server pages.
-    isItMaster
+    // Outlook one used to. Users who can manage IMAP see Strato here;
+    // everyone else keeps Outlook in this spot. For IMAP managers Outlook
+    // moves down to the administration section, next to the other mail pages.
+    canManageImap
       ? { to: "/imap-mail", label: t("nav.imapMail"), icon: "✉" }
       : { to: "/mail", label: t("nav.mail"), icon: "✉" },
     { to: "/signal", label: t("nav.signal"), icon: "◐" },
@@ -166,18 +170,27 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     monitoring.push({ to: "/shop-monitoring", label: t("nav.shopMonitoring"), icon: "▥" });
   }
 
-  const admin: NavItem[] = canManageUsers
-    ? [
-        { to: "/users", label: t("nav.users"), icon: "☰" },
-        { to: "/m365", label: t("nav.m365"), icon: "☁" },
-        { to: "/mail-server", label: t("nav.mailServer"), icon: "✉" },
-        ...(isItMaster ? [{ to: "/mail", label: t("nav.mail"), icon: "▧" }] : []),
-        { to: "/device-management", label: t("nav.deviceManagement"), icon: "▥" },
-        { to: "/audit", label: t("nav.audit"), icon: "≡" },
-      ]
-    : [];
-  // Designers can't manage users/mail/audit, but can still manage
-  // WordPress - add it to the admin section independently of canManageUsers.
+  const admin: NavItem[] = [];
+  if (canManageEmployees) {
+    admin.push({ to: "/users", label: t("nav.users"), icon: "☰" });
+  }
+  if (canManageM365) {
+    admin.push({ to: "/m365", label: t("nav.m365"), icon: "☁" });
+  }
+  if (canManageMailServer) {
+    admin.push({ to: "/mail-server", label: t("nav.mailServer"), icon: "✉" });
+  }
+  if (canManageImap) {
+    admin.push({ to: "/mail", label: t("nav.mail"), icon: "▧" });
+  }
+  if (canManageDevices) {
+    admin.push({ to: "/device-management", label: t("nav.deviceManagement"), icon: "▥" });
+  }
+  if (canViewAuditLog) {
+    admin.push({ to: "/audit", label: t("nav.audit"), icon: "≡" });
+  }
+  // WordPress management is independent of the other admin flags - it stays
+  // IT-Master only (STRATO automation touches live sites), not delegable.
   if (canManageWordpress) {
     admin.push({ to: "/wordpress", label: t("nav.wordpress"), icon: "❖" });
   }

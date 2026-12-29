@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..audit_service import log_audit
 from ..database import get_db
-from ..dependencies import require_it_master
+from ..dependencies import require_m365_manager
 from ..graph_directory_service import (
     assign_license,
     create_directory_user,
@@ -53,7 +53,7 @@ class DirectoryAskRequest(BaseModel):
 
 
 @router.get("/status")
-async def m365_status(_user: dict = Depends(require_it_master)) -> dict:
+async def m365_status(_user: dict = Depends(require_m365_manager)) -> dict:
     payload = directory_status()
     payload["assistant_name"] = "Ask elphen"
     return payload
@@ -62,7 +62,7 @@ async def m365_status(_user: dict = Depends(require_it_master)) -> dict:
 @router.get("/users")
 async def m365_users(
     q: str = "",
-    _user: dict = Depends(require_it_master),
+    _user: dict = Depends(require_m365_manager),
 ) -> dict:
     users = await list_directory_users(query=q)
     status = directory_status()
@@ -70,7 +70,7 @@ async def m365_users(
 
 
 @router.get("/users/{user_id}")
-async def m365_user(user_id: str, _user: dict = Depends(require_it_master)) -> dict:
+async def m365_user(user_id: str, _user: dict = Depends(require_m365_manager)) -> dict:
     return {"user": await get_directory_user(user_id)}
 
 
@@ -78,7 +78,7 @@ async def m365_user(user_id: str, _user: dict = Depends(require_it_master)) -> d
 async def m365_create_user(
     payload: DirectoryUserCreate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_m365_manager),
 ) -> dict:
     created, temporary_password = await create_directory_user(
         display_name=payload.display_name,
@@ -104,7 +104,7 @@ async def m365_set_enabled(
     user_id: str,
     payload: DirectoryEnabledUpdate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_m365_manager),
 ) -> dict:
     updated = await set_directory_user_enabled(user_id, payload.account_enabled)
     log_audit(
@@ -123,7 +123,7 @@ async def m365_reset_password(
     user_id: str,
     payload: DirectoryPasswordReset = DirectoryPasswordReset(),
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_m365_manager),
 ) -> dict:
     password = payload.password
     updated, temporary_password = await reset_directory_password(user_id, password=password)
@@ -139,12 +139,12 @@ async def m365_reset_password(
 
 
 @router.get("/groups")
-async def m365_groups(q: str = "", _user: dict = Depends(require_it_master)) -> dict:
+async def m365_groups(q: str = "", _user: dict = Depends(require_m365_manager)) -> dict:
     return {"groups": await list_directory_groups(query=q)}
 
 
 @router.get("/licenses")
-async def m365_licenses(_user: dict = Depends(require_it_master)) -> dict:
+async def m365_licenses(_user: dict = Depends(require_m365_manager)) -> dict:
     return {"licenses": await list_available_licenses()}
 
 
@@ -153,7 +153,7 @@ async def m365_assign_license(
     user_id: str,
     payload: LicenseAssignRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_m365_manager),
 ) -> dict:
     updated = await assign_license(user_id, payload.sku_id)
     log_audit(
@@ -172,7 +172,7 @@ async def m365_remove_license(
     user_id: str,
     sku_id: str,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_m365_manager),
 ) -> dict:
     updated = await remove_license(user_id, sku_id)
     log_audit(
@@ -190,7 +190,7 @@ async def m365_remove_license(
 async def m365_ask(
     payload: DirectoryAskRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_it_master),
+    user: dict = Depends(require_m365_manager),
 ) -> dict:
     result = await handle_directory_question(payload.question, language=payload.language or user.get("language") or "de")
     if result.get("action") in {

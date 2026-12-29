@@ -14,7 +14,7 @@ from ..department_service import (
     list_departments,
     update_department,
 )
-from ..dependencies import get_current_user, require_it_master
+from ..dependencies import get_current_user, require_employee_manager
 
 router = APIRouter(prefix="/api/departments", tags=["departments"])
 
@@ -46,7 +46,7 @@ def get_departments(
 def post_department(
     payload: DepartmentCreate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> dict:
     department = create_department(
         db,
@@ -62,7 +62,7 @@ def patch_department(
     department_id: str,
     payload: DepartmentUpdate,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> dict:
     department = update_department(
         db,
@@ -79,7 +79,7 @@ def patch_department(
 def remove_department(
     department_id: str,
     db: Session = Depends(get_db),
-    _admin: dict = Depends(require_it_master),
+    _admin: dict = Depends(require_employee_manager),
 ) -> dict:
     delete_department(db, department_id)
     return {"status": "deleted"}
