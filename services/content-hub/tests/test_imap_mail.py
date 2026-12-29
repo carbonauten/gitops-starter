@@ -778,3 +778,41 @@ def test_reply_message_with_explicit_to_and_cc_override(it_auth_client):
     assert sent_message["Cc"] == "cc1@test.de, cc2@test.de"
 
     it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_test_saved_account_uses_stored_credentials(it_auth_client):
+    account = _create_account(it_auth_client)
+    seen = {}
+
+    def fake_connect(creds):
+        seen["username"] = creds.username
+        seen["password"] = creds.password
+        return FakeImapConnection(uids=[], full_raw=b"")
+
+    with patch("app.imap_mail_service._connect", side_effect=fake_connect):
+        response = it_auth_client.post(f"/api/imap-mail/accounts/{account['id']}/test")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "error": None}
+    # The stored (encrypted) password is decrypted for the check - the UI
+    # never has to send it again.
+    assert seen == {"username": "info@carbonauten.com", "password": "super-secret"}
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_test_saved_account_reports_login_failure(it_auth_client):
+    from fastapi import HTTPException
+
+    account = _create_account(it_auth_client)
+    with patch(
+        "app.imap_mail_service._connect",
+        side_effect=HTTPException(status_code=502, detail="imap_login_failed"),
+    ):
+        response = it_auth_client.post(f"/api/imap-mail/accounts/{account['id']}/test")
+    assert response.status_code == 200
+    assert response.json() == {"ok": False, "error": "imap_login_failed"}
+    it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
+
+
+def test_editor_cannot_test_saved_account(auth_client):
+    response = auth_client.post("/api/imap-mail/accounts/does-not-matter/test")
+    assert response.status_code == 403

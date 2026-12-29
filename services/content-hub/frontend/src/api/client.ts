@@ -3086,6 +3086,15 @@ export async function deleteImapAccount(accountId: string): Promise<void> {
   await request(`/api/imap-mail/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" });
 }
 
+/** Re-checks a saved mailbox with its stored credentials (no password sent).
+ * `error` is a reason code such as "imap_login_failed" when the check fails. */
+export async function testImapAccount(accountId: string): Promise<{ ok: boolean; error: string | null }> {
+  return request<{ ok: boolean; error: string | null }>(
+    `/api/imap-mail/accounts/${encodeURIComponent(accountId)}/test`,
+    { method: "POST" },
+  );
+}
+
 export async function fetchImapMessages(
   accountId: string,
   options?: {

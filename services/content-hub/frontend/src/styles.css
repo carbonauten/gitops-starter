@@ -822,6 +822,59 @@ a {
   color: #027a48;
 }
 
+.integration-badge-error {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+/* Strato mailboxes: per-account "password changed?" call to action. */
+.imap-account-problem {
+  display: grid;
+  justify-items: start;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.imap-password-row {
+  flex-wrap: nowrap;
+}
+
+.imap-password-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.imap-account-problem p {
+  margin: 0;
+}
+
+/* "Create a new mailbox at Strato" is rarely needed once mailboxes exist,
+   so it sits collapsed below the connect form. */
+.imap-create-section > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.imap-create-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.imap-create-section > summary::before {
+  content: "▸ ";
+}
+
+.imap-create-section[open] > summary::before {
+  content: "▾ ";
+}
+
+.imap-create-section[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+.imap-create-section > .integration-connect-block {
+  margin-top: 0.75rem;
+}
+
 .signal-link-panel {
   display: grid;
   justify-items: start;
