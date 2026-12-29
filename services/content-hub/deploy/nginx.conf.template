@@ -131,6 +131,26 @@ http {
             proxy_set_header Connection "";
         }
 
+        location /wopi/ {
+            # Collabora (LibreOffice Online) calls the WOPI host server-to-server
+            # at /wopi/files/<id> (CheckFileInfo, GetFile, PutFile). Without this
+            # block those requests fell through to the SPA below and got
+            # index.html back, which Collabora reports as "Unauthorized WOPI
+            # host". PutFile carries the whole document, so same body limit and
+            # timeouts as /api/.
+            client_max_body_size 300m;
+            proxy_pass http://127.0.0.1:8000;
+            proxy_http_version 1.1;
+            proxy_connect_timeout 10s;
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Connection "";
+        }
+
         location / {
             try_files $uri /index.html;
         }
