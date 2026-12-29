@@ -201,6 +201,11 @@ class Settings(BaseSettings):
     meeting_reminders_enabled: bool = True
     meeting_reminder_interval_minutes: int = 2
     meeting_reminder_window_minutes: int = 15
+    # Extra "note to self" Signal reminder for the meeting organizer, sent
+    # alongside (never instead of) the email reminder above - see
+    # meeting_service.send_meeting_reminder. Attendees never receive this:
+    # they're plain e-mail addresses with no phone/account link.
+    meeting_signal_reminders_enabled: bool = True
     reputation_brand_terms: str = "carbonauten GmbH,carbonauten,FuckCo2,fuckco2,碳基科技,Elphen AG,elphen"
     reputation_people: str = "Torsten Becker"
     # Skip dated hits older than this by default; 0 (or less) disables the cutoff.

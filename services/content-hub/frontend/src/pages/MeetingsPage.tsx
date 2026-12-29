@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -8,6 +8,7 @@ import {
   fetchMeetings,
   fetchUpcomingMeetings,
   scheduleMeeting,
+  setMeetingNotes,
   updateMeeting,
   type Meeting,
   type MeetingListFilters,
@@ -15,11 +16,16 @@ import {
 } from "../api/client";
 import { MeetingRecurrenceScopeModal } from "../components/MeetingRecurrenceScopeModal";
 import { MeetingScheduleModal, type MeetingScheduleFormValues } from "../components/MeetingScheduleModal";
+import { MonthCalendarGrid } from "../components/MonthCalendarGrid";
 import { useAuth } from "../hooks/useAuth";
-import { meetingTimeLines } from "../utils/meetingTime";
+import { localDateKey, meetingTimeLines } from "../utils/meetingTime";
 
 const JITSI_SCRIPT_SRC = "https://meet.jit.si/external_api.js";
 const PAGE_SIZE = 20;
+// Matches the backend's MAX_LIST_LIMIT (meeting_service.py) - a month of
+// meetings realistically never approaches this, so one capped request per
+// list is enough without needing pagination in the calendar view.
+const CALENDAR_LIST_LIMIT = 100;
 
 declare global {
   interface Window {
@@ -46,11 +52,80 @@ function loadJitsiScript(): Promise<void> {
   return jitsiScriptPromise;
 }
 
-type MeetingTab = "recent" | "upcoming" | "history";
+type MeetingTab = "recent" | "upcoming" | "history" | "calendar";
 type StatusFilter = "all" | "scheduled" | "cancelled";
 
-export function MeetingsPage() {
+/**
+ * Collapsed by default, showing just an "add/edit notes" button; opens into
+ * a small textarea + save/cancel pair. Defined at module scope (not nested
+ * inside MeetingsPage) so its own `open`/`value` state survives whenever the
+ * parent page re-renders (e.g. a background list reload) - a component
+ * defined inside another component's body gets a fresh identity on every
+ * parent render, which would otherwise remount this and silently discard
+ * whatever the user had already typed.
+ */
+function MeetingNotesEditor({
+  meeting,
+  onSave,
+}: {
+  meeting: Meeting;
+  onSave: (meeting: Meeting, notes: string) => Promise<void>;
+}) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(meeting.notes || "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setValue(meeting.notes || "");
+  }, [meeting.notes]);
+
+  if (!open) {
+    return (
+      <div className="meeting-notes">
+        <button type="button" className="ghost-button" onClick={() => setOpen(true)}>
+          {meeting.notes ? t("meetings.editNotes") : t("meetings.addNotes")}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="meeting-notes meeting-notes-editor">
+      <textarea
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder={t("meetings.notesPlaceholder")}
+        rows={3}
+      />
+      {error ? <p className="error-text">{error}</p> : null}
+      <div className="row-actions">
+        <button
+          type="button"
+          className="primary-button"
+          disabled={saving}
+          onClick={() => {
+            setSaving(true);
+            setError("");
+            onSave(meeting, value)
+              .then(() => setOpen(false))
+              .catch((err) => setError(err instanceof Error ? err.message : t("common.error")))
+              .finally(() => setSaving(false));
+          }}
+        >
+          {saving ? t("common.loading") : t("meetings.saveNotes")}
+        </button>
+        <button type="button" className="ghost-button" onClick={() => setOpen(false)} disabled={saving}>
+          {t("common.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function MeetingsPage() {
+  const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const [activeRoom, setActiveRoom] = useState<Meeting | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,6 +164,18 @@ export function MeetingsPage() {
   const [history, setHistory] = useState<Meeting[]>([]);
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Calendar tab: independent of the filter bar / pagination above - it
+  // always shows one whole month at a time, merged from the upcoming and
+  // history endpoints (no single endpoint returns "everything in this
+  // month" regardless of past/future).
+  const [calendarCursor, setCalendarCursor] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selectedDate, setSelectedDate] = useState<string>(() => localDateKey(new Date()));
+  const [calendarMeetings, setCalendarMeetings] = useState<Meeting[]>([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
 
   const sharedFilters = useCallback(
     (): MeetingListFilters => ({
@@ -156,6 +243,42 @@ export function MeetingsPage() {
     [sharedFilters, historyStatus, t],
   );
 
+  const loadCalendarMonth = useCallback(async () => {
+    setCalendarLoading(true);
+    setError("");
+    try {
+      const monthStart = new Date(calendarCursor.year, calendarCursor.month, 1);
+      const monthEnd = new Date(calendarCursor.year, calendarCursor.month + 1, 0, 23, 59, 59);
+      const range = { date_from: monthStart.toISOString(), date_to: monthEnd.toISOString() };
+      const [upcomingResult, historyResult] = await Promise.all([
+        fetchUpcomingMeetings({ ...range, limit: CALENDAR_LIST_LIMIT }),
+        fetchMeetingHistory({ ...range, status: "all", limit: CALENDAR_LIST_LIMIT }),
+      ]);
+      const byId = new Map<string, Meeting>();
+      for (const meeting of [...upcomingResult.meetings, ...historyResult.meetings]) {
+        byId.set(meeting.id, meeting);
+      }
+      setCalendarMeetings(Array.from(byId.values()));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setCalendarLoading(false);
+    }
+  }, [calendarCursor, t]);
+
+  const calendarMeetingsByDate = useMemo(() => {
+    const map: Record<string, Meeting[]> = {};
+    for (const meeting of calendarMeetings) {
+      if (!meeting.scheduled_at) continue;
+      const key = localDateKey(new Date(meeting.scheduled_at));
+      (map[key] ||= []).push(meeting);
+    }
+    for (const key of Object.keys(map)) {
+      map[key].sort((a, b) => (a.scheduled_at || "").localeCompare(b.scheduled_at || ""));
+    }
+    return map;
+  }, [calendarMeetings]);
+
   useEffect(() => {
     void loadRecent(0, false);
   }, [loadRecent]);
@@ -168,8 +291,33 @@ export function MeetingsPage() {
     void loadHistory(0, false);
   }, [loadHistory]);
 
+  useEffect(() => {
+    void loadCalendarMonth();
+  }, [loadCalendarMonth]);
+
   async function reloadAllLists() {
-    await Promise.all([loadRecent(0, false), loadUpcoming(0, false), loadHistory(0, false)]);
+    await Promise.all([loadRecent(0, false), loadUpcoming(0, false), loadHistory(0, false), loadCalendarMonth()]);
+  }
+
+  function handleCalendarNavigate(direction: -1 | 1) {
+    setCalendarCursor((prev) => {
+      let month = prev.month + direction;
+      let year = prev.year;
+      if (month < 0) {
+        month = 11;
+        year -= 1;
+      } else if (month > 11) {
+        month = 0;
+        year += 1;
+      }
+      return { year, month };
+    });
+  }
+
+  function handleCalendarToday() {
+    const now = new Date();
+    setCalendarCursor({ year: now.getFullYear(), month: now.getMonth() });
+    setSelectedDate(localDateKey(now));
   }
 
   const joinRoom = useCallback(
@@ -263,6 +411,15 @@ export function MeetingsPage() {
     await reloadAllLists();
   }
 
+  async function handleSaveNotes(meeting: Meeting, notes: string) {
+    const updated = await setMeetingNotes(meeting.id, notes);
+    const patch = (list: Meeting[]) => list.map((item) => (item.id === updated.id ? updated : item));
+    setRecent(patch);
+    setUpcoming(patch);
+    setHistory(patch);
+    setCalendarMeetings(patch);
+  }
+
   async function handleCancel(meeting: Meeting, scope: MeetingScope = "this") {
     if (!meeting.recurrence_id && !window.confirm(t("meetings.cancelConfirm"))) return;
     setError("");
@@ -313,6 +470,20 @@ export function MeetingsPage() {
     );
   }
 
+  function attendeeStatusList(meeting: Meeting) {
+    if (!meeting.attendees || meeting.attendees.length === 0) return null;
+    return (
+      <ul className="meeting-attendee-list">
+        {meeting.attendees.map((attendee) => (
+          <li key={attendee.email} className={`attendee-badge attendee-badge-${attendee.status}`}>
+            <span className="attendee-badge-email">{attendee.email}</span>
+            <span className="attendee-badge-status">{t(`meetings.rsvpStatus.${attendee.status}`)}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   function renderUpcomingItem(meeting: Meeting) {
     const isPast = meeting.scheduled_at ? new Date(meeting.scheduled_at).getTime() <= Date.now() : false;
     const timeLines = meeting.scheduled_at ? meetingTimeLines(meeting.scheduled_at, meeting.timezone || "UTC", t) : null;
@@ -327,6 +498,8 @@ export function MeetingsPage() {
             </div>
           ) : null}
           <p className="muted">{t("meetings.startedBy", { name: meeting.created_by_name })}</p>
+          {meeting.agenda ? <p className="muted meeting-agenda">{meeting.agenda}</p> : null}
+          {attendeeStatusList(meeting)}
         </div>
         <div className="row-actions">
           <a className="ghost-button link-button" href={meeting.ics_url} download>
@@ -346,6 +519,7 @@ export function MeetingsPage() {
             </button>
           ) : null}
         </div>
+        <MeetingNotesEditor meeting={meeting} onSave={handleSaveNotes} />
       </li>
     );
   }
@@ -365,6 +539,8 @@ export function MeetingsPage() {
             {t("meetings.startedBy", { name: meeting.created_by_name })}
             {meeting.status === "cancelled" ? ` – ${t("meetings.cancelled")}` : ""}
           </p>
+          {meeting.agenda ? <p className="muted meeting-agenda">{meeting.agenda}</p> : null}
+          {attendeeStatusList(meeting)}
         </div>
         <div className="row-actions">
           <a className="ghost-button link-button" href={meeting.ics_url} download>
@@ -374,6 +550,7 @@ export function MeetingsPage() {
             {t("meetings.copyLink")}
           </button>
         </div>
+        <MeetingNotesEditor meeting={meeting} onSave={handleSaveNotes} />
       </li>
     );
   }
@@ -476,6 +653,13 @@ export function MeetingsPage() {
           >
             {t("meetings.tabHistory")}
           </button>
+          <button
+            type="button"
+            className={activeTab === "calendar" ? "admin-tab active" : "admin-tab"}
+            onClick={() => setActiveTab("calendar")}
+          >
+            {t("meetings.tabCalendar")}
+          </button>
         </div>
 
         {activeTab === "recent" ? (
@@ -572,6 +756,42 @@ export function MeetingsPage() {
             ) : null}
           </>
         ) : null}
+
+        {activeTab === "calendar" ? (
+          <>
+            <MonthCalendarGrid
+              year={calendarCursor.year}
+              month={calendarCursor.month}
+              meetingsByDate={calendarMeetingsByDate}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              onNavigate={handleCalendarNavigate}
+              onToday={handleCalendarToday}
+            />
+            <div className="integration-connect-header">
+              <strong>
+                {new Intl.DateTimeFormat(i18n.language, { dateStyle: "full" }).format(new Date(`${selectedDate}T00:00:00`))}
+              </strong>
+              <button type="button" className="ghost-button" onClick={() => void loadCalendarMonth()}>
+                {t("signal.refresh")}
+              </button>
+            </div>
+            {calendarLoading ? (
+              <p className="muted">{t("common.loading")}</p>
+            ) : (calendarMeetingsByDate[selectedDate] || []).length === 0 ? (
+              <p className="muted">{t("meetings.calendarNoMeetingsForDay")}</p>
+            ) : (
+              <ul className="meeting-list">
+                {(calendarMeetingsByDate[selectedDate] || []).map((meeting) =>
+                  meeting.status === "cancelled" ||
+                  (meeting.scheduled_at && new Date(meeting.scheduled_at).getTime() <= Date.now())
+                    ? renderHistoryItem(meeting)
+                    : renderUpcomingItem(meeting),
+                )}
+              </ul>
+            )}
+          </>
+        ) : null}
       </div>
 
       {showScheduleModal ? (
@@ -589,10 +809,11 @@ export function MeetingsPage() {
           initialValues={{
             title: editingMeeting.title,
             description: editingMeeting.description || "",
+            agenda: editingMeeting.agenda || "",
             scheduled_at: editingMeeting.scheduled_at || new Date().toISOString(),
             duration_minutes: editingMeeting.duration_minutes || 30,
             timezone: editingMeeting.timezone || "UTC",
-            attendees: editingMeeting.attendees || [],
+            attendees: (editingMeeting.attendees || []).map((attendee) => attendee.email),
           }}
           onSubmit={handleUpdateSchedule}
           onClose={() => {

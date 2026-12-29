@@ -127,7 +127,13 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     { to: "/articles", label: t("nav.articles"), icon: "✎" },
     { to: "/files", label: t("nav.files"), icon: "▣" },
     { to: "/libreoffice", label: t("nav.libreoffice"), icon: "▦" },
-    { to: "/mail", label: t("nav.mail"), icon: "✉" },
+    // Strato is the main mail server, so its mailbox page sits where the
+    // Outlook one used to. Users who can manage IMAP see Strato here;
+    // everyone else keeps Outlook in this spot. For IMAP managers Outlook
+    // moves down to the administration section, next to the other mail pages.
+    canManageImap
+      ? { to: "/imap-mail", label: t("nav.imapMail"), icon: "✉" }
+      : { to: "/mail", label: t("nav.mail"), icon: "✉" },
     { to: "/signal", label: t("nav.signal"), icon: "◐" },
     { to: "/mailbox-org", label: t("nav.mailboxOrg"), icon: "@" },
     { to: "/meetings", label: t("nav.meetings"), icon: "◉" },
@@ -175,7 +181,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
     admin.push({ to: "/mail-server", label: t("nav.mailServer"), icon: "✉" });
   }
   if (canManageImap) {
-    admin.push({ to: "/imap-mail", label: t("nav.imapMail"), icon: "▧" });
+    admin.push({ to: "/mail", label: t("nav.mail"), icon: "▧" });
   }
   if (canManageDevices) {
     admin.push({ to: "/device-management", label: t("nav.deviceManagement"), icon: "▥" });

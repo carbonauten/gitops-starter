@@ -822,6 +822,59 @@ a {
   color: #027a48;
 }
 
+.integration-badge-error {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+/* Strato mailboxes: per-account "password changed?" call to action. */
+.imap-account-problem {
+  display: grid;
+  justify-items: start;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.imap-password-row {
+  flex-wrap: nowrap;
+}
+
+.imap-password-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.imap-account-problem p {
+  margin: 0;
+}
+
+/* "Create a new mailbox at Strato" is rarely needed once mailboxes exist,
+   so it sits collapsed below the connect form. */
+.imap-create-section > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.imap-create-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.imap-create-section > summary::before {
+  content: "▸ ";
+}
+
+.imap-create-section[open] > summary::before {
+  content: "▾ ";
+}
+
+.imap-create-section[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+.imap-create-section > .integration-connect-block {
+  margin-top: 0.75rem;
+}
+
 .signal-link-panel {
   display: grid;
   justify-items: start;
@@ -887,6 +940,163 @@ a {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-muted);
+}
+
+.meeting-agenda {
+  white-space: pre-wrap;
+}
+
+.meeting-notes {
+  flex-basis: 100%;
+}
+
+.meeting-notes-editor {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.meeting-notes-editor textarea {
+  width: 100%;
+}
+
+.meeting-attendee-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+}
+
+.attendee-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.attendee-badge-status {
+  font-weight: 600;
+}
+
+.attendee-badge-accepted {
+  background: #ecfdf3;
+  color: #027a48;
+}
+
+.attendee-badge-declined {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.attendee-badge-tentative {
+  background: #fef0c7;
+  color: #b54708;
+}
+
+.rsvp-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.month-calendar {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.month-calendar-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.month-calendar-label {
+  flex: 1;
+  text-align: center;
+}
+
+.month-calendar-grid {
+  display: grid;
+  /* minmax(0, 1fr), not a bare 1fr: an 1fr-only track still grows to fit an
+     unconstrained descendant's intrinsic content width (e.g. a long
+     nowrap event title), which blows out that whole column instead of
+     letting the ellipsis truncation below actually clip it. */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.month-calendar-weekday {
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-bottom: 0.25rem;
+}
+
+.month-calendar-day {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-width: 0;
+  min-height: 72px;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.month-calendar-day-empty {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+
+.month-calendar-day.is-today {
+  border-color: var(--primary);
+}
+
+.month-calendar-day.is-selected {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.month-calendar-day-number {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.month-calendar-day-events {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.month-calendar-event {
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.month-calendar-event-more {
+  font-size: 0.7rem;
+  opacity: 0.7;
 }
 
 .integration-connect-button {
@@ -1259,6 +1469,18 @@ a {
 .file-folder-node:hover {
   background: rgba(37, 99, 235, 0.08);
   border-color: var(--border);
+}
+
+.file-folder-node-all {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.file-folder-node-all.active {
+  color: var(--primary);
 }
 
 .file-folder-card {
@@ -3151,12 +3373,30 @@ a {
   gap: 0.85rem;
 }
 
+.analytics-bar-list li {
+  width: 100%;
+  min-width: 0;
+}
+
 .analytics-bar-meta {
   display: flex;
   justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 0.35rem;
   font-size: 0.92rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.analytics-bar-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.analytics-bar-meta strong {
+  flex-shrink: 0;
 }
 
 .analytics-bar-track {

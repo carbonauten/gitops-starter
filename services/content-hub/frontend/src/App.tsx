@@ -13,6 +13,7 @@ import { FilesPage } from "./pages/FilesPage";
 import { LibreOfficePage } from "./pages/LibreOfficePage";
 import { LoginPage } from "./pages/LoginPage";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage";
+import { MeetingRsvpPage } from "./pages/MeetingRsvpPage";
 import { PublishPage } from "./pages/PublishPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
 import { WorkflowPage } from "./pages/WorkflowPage";
@@ -145,6 +146,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/invite/:token" element={<AcceptInvitePage />} />
+      <Route path="/meetings/rsvp/:token" element={<MeetingRsvpPage />} />
       <Route path="/impressum" element={<MarketingLegalRoute variant="impressum" />} />
       <Route path="/datenschutz" element={<MarketingLegalRoute variant="datenschutz" />} />
       <Route path="/" element={<RootRoute />} />

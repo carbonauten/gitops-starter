@@ -1078,11 +1078,18 @@ export async function sendSignalMessage(to: string, message: string): Promise<vo
   });
 }
 
+export type MeetingAttendeeStatus = {
+  email: string;
+  status: "pending" | "accepted" | "declined" | "tentative";
+};
+
 export type Meeting = {
   id: string;
   room_name: string;
   title: string;
   description?: string;
+  agenda?: string;
+  notes?: string;
   status?: "scheduled" | "cancelled";
   created_by_id?: string;
   created_by_name: string;
@@ -1090,7 +1097,7 @@ export type Meeting = {
   scheduled_at?: string | null;
   duration_minutes?: number;
   timezone?: string;
-  attendees?: string[];
+  attendees?: MeetingAttendeeStatus[];
   url: string;
   domain: string;
   ics_url: string;
@@ -1187,6 +1194,7 @@ export type ScheduleMeetingResult = {
 export async function scheduleMeeting(payload: {
   title: string;
   description: string;
+  agenda?: string;
   scheduled_at: string;
   duration_minutes: number;
   timezone: string;
@@ -1211,6 +1219,7 @@ export async function updateMeeting(
   payload: Partial<{
     title: string;
     description: string;
+    agenda: string;
     scheduled_at: string;
     duration_minutes: number;
     timezone: string;
@@ -1224,6 +1233,14 @@ export async function updateMeeting(
   });
 }
 
+export async function setMeetingNotes(id: string, notes: string): Promise<Meeting> {
+  const payload = await request<{ meeting: Meeting }>(`/api/meetings/${id}/notes`, {
+    method: "PATCH",
+    body: JSON.stringify({ notes }),
+  });
+  return payload.meeting;
+}
+
 export type CancelMeetingResult = {
   meeting: Meeting;
   outlook_cancelled: boolean;
@@ -1234,6 +1251,34 @@ export async function cancelMeeting(id: string, scope: MeetingScope = "this"): P
   const params = new URLSearchParams({ scope });
   return request<CancelMeetingResult>(`/api/meetings/${id}/cancel?${params}`, {
     method: "POST",
+  });
+}
+
+export type MeetingRsvpInfo = {
+  title: string;
+  scheduled_at: string | null;
+  duration_minutes: number;
+  timezone: string;
+  organizer_name: string;
+  meeting_status: "scheduled" | "cancelled";
+  your_status: MeetingAttendeeStatus["status"];
+};
+
+// Public (unauthenticated) endpoints - the RSVP link is mailed directly to
+// an attendee, who may have no account at all, so these never go through
+// the authenticated `request` helper's auth-aware error handling the way
+// every other meeting endpoint above does.
+export async function fetchMeetingRsvp(token: string): Promise<MeetingRsvpInfo> {
+  return request<MeetingRsvpInfo>(`/api/meetings/rsvp/${encodeURIComponent(token)}`);
+}
+
+export async function submitMeetingRsvp(
+  token: string,
+  status: Exclude<MeetingAttendeeStatus["status"], "pending">,
+): Promise<MeetingRsvpInfo> {
+  return request<MeetingRsvpInfo>(`/api/meetings/rsvp/${encodeURIComponent(token)}`, {
+    method: "POST",
+    body: JSON.stringify({ status }),
   });
 }
 
@@ -3082,6 +3127,15 @@ export async function updateImapAccount(
 
 export async function deleteImapAccount(accountId: string): Promise<void> {
   await request(`/api/imap-mail/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" });
+}
+
+/** Re-checks a saved mailbox with its stored credentials (no password sent).
+ * `error` is a reason code such as "imap_login_failed" when the check fails. */
+export async function testImapAccount(accountId: string): Promise<{ ok: boolean; error: string | null }> {
+  return request<{ ok: boolean; error: string | null }>(
+    `/api/imap-mail/accounts/${encodeURIComponent(accountId)}/test`,
+    { method: "POST" },
+  );
 }
 
 export async function fetchImapMessages(

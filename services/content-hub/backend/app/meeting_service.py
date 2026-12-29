@@ -12,7 +12,9 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
+from .config import get_settings
 from .database import Meeting, MeetingAttendee, UserAccount
+from .email_service import send_plain_email
 
 logger = logging.getLogger(__name__)
 
@@ -222,12 +224,18 @@ def meeting_url(room_name: str) -> str:
     return f"https://{JITSI_DOMAIN}/{room_name}"
 
 
+def _new_response_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
 def _serialize(meeting: Meeting) -> dict[str, Any]:
     return {
         "id": meeting.id,
         "room_name": meeting.room_name,
         "title": meeting.title,
         "description": meeting.description or "",
+        "agenda": meeting.agenda or "",
+        "notes": meeting.notes or "",
         "status": meeting.status or "scheduled",
         "created_by_id": meeting.created_by_id,
         "created_by_name": meeting.created_by_name,
@@ -235,7 +243,14 @@ def _serialize(meeting: Meeting) -> dict[str, Any]:
         "scheduled_at": _as_utc(meeting.scheduled_at).isoformat() if meeting.scheduled_at else None,
         "duration_minutes": meeting.duration_minutes,
         "timezone": meeting.timezone or "UTC",
-        "attendees": sorted(attendee.email for attendee in (meeting.attendees or [])),
+        # Status, not response_token: the token is only ever handed out via
+        # the RSVP email itself (see send_meeting_rsvp_email), never echoed
+        # back through this serialization, which any logged-in user with
+        # access to the meeting can see.
+        "attendees": [
+            {"email": attendee.email, "status": attendee.status or "pending"}
+            for attendee in sorted((meeting.attendees or []), key=lambda attendee: attendee.email)
+        ],
         "url": meeting_url(meeting.room_name),
         "domain": JITSI_DOMAIN,
         "ics_url": f"/api/meetings/{meeting.id}/ics",
@@ -282,6 +297,7 @@ def schedule_meeting(
     scheduled_at: datetime,
     duration_minutes: int = 30,
     description: str = "",
+    agenda: str = "",
     timezone_name: str = "UTC",
     attendee_emails: list[str] | None = None,
     recurrence_id: str | None = None,
@@ -304,6 +320,7 @@ def schedule_meeting(
         room_name=_new_room_name(),
         title=(title or "").strip()[:300] or "Meeting",
         description=(description or "").strip(),
+        agenda=(agenda or "").strip(),
         created_by_id=str(user.get("db_id") or user.get("id") or ""),
         created_by_name=str(user.get("name") or "User"),
         scheduled_at=scheduled_at,
@@ -315,7 +332,7 @@ def schedule_meeting(
         recurrence_index=recurrence_index,
     )
     for email in attendee_emails or []:
-        meeting.attendees.append(MeetingAttendee(email=email))
+        meeting.attendees.append(MeetingAttendee(email=email, response_token=_new_response_token()))
 
     db.add(meeting)
     db.commit()
@@ -366,6 +383,7 @@ def _apply_update_to_meeting(
     *,
     title: str | None,
     description: str | None,
+    agenda: str | None,
     scheduled_at: datetime | None,
     duration_minutes: int | None,
     timezone_name: str | None,
@@ -379,6 +397,8 @@ def _apply_update_to_meeting(
         meeting.title = title.strip()[:300] or "Meeting"
     if description is not None:
         meeting.description = description.strip()
+    if agenda is not None:
+        meeting.agenda = agenda.strip()
     if scheduled_at is not None:
         if scheduled_at.tzinfo is None:
             scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
@@ -398,7 +418,7 @@ def _apply_update_to_meeting(
         for email in removed:
             meeting.attendees.remove(existing[email])
         for email in added:
-            meeting.attendees.append(MeetingAttendee(email=email))
+            meeting.attendees.append(MeetingAttendee(email=email, response_token=_new_response_token()))
 
     return {"added_attendees": added, "removed_attendees": removed}
 
@@ -409,6 +429,7 @@ def update_meeting(
     meeting_id: str,
     title: str | None = None,
     description: str | None = None,
+    agenda: str | None = None,
     scheduled_at: datetime | None = None,
     duration_minutes: int | None = None,
     timezone_name: str | None = None,
@@ -451,6 +472,7 @@ def update_meeting(
             target,
             title=title,
             description=description,
+            agenda=agenda,
             scheduled_at=target_scheduled_at,
             duration_minutes=duration_minutes,
             timezone_name=timezone_name,
@@ -474,6 +496,110 @@ def update_meeting(
     ]
     primary = next(instance for instance in instances if instance["meeting"]["id"] == meeting.id)
     return {**primary, "instances": instances}
+
+
+def set_meeting_notes(db: Session, *, meeting_id: str, notes: str) -> dict[str, Any]:
+    """Sets a meeting's post-meeting notes/minutes. Deliberately does not
+    call _assert_editable: notes are typically written during or after the
+    meeting, so they must stay settable regardless of scheduled_at or
+    status (including on a cancelled meeting, e.g. to record why)."""
+    meeting = get_meeting(db, meeting_id=meeting_id)
+    meeting.notes = (notes or "").strip()
+    db.commit()
+    db.refresh(meeting)
+    return _serialize(meeting)
+
+
+# --- RSVP ----------------------------------------------------------------
+
+
+def get_attendee_tokens(db: Session, *, meeting_id: str, emails: list[str]) -> dict[str, str]:
+    """Maps each of `emails` (expected to be a subset of `meeting_id`'s
+    current attendees) to its response_token, for routes/meetings.py to use
+    when sending RSVP invite emails to newly added attendees."""
+    if not emails:
+        return {}
+    stmt = select(MeetingAttendee).where(
+        MeetingAttendee.meeting_id == meeting_id, MeetingAttendee.email.in_(emails)
+    )
+    return {row.email: row.response_token for row in db.scalars(stmt).all()}
+
+
+def _rsvp_subject(title: str) -> str:
+    return f"Einladung: {title or 'Meeting'}"
+
+
+def _rsvp_body_text(
+    *, title: str, scheduled_at: datetime | None, organizer_name: str, room_name: str, rsvp_url: str
+) -> str:
+    when = _as_utc(scheduled_at).strftime("%d.%m.%Y %H:%M UTC") if scheduled_at else ""
+    organizer = organizer_name or DEFAULT_ORGANIZER_NAME
+    return (
+        f'{organizer} lädt dich zum Meeting "{title or "Meeting"}" ein ({when}).\n\n'
+        f"Bitte sag zu oder ab: {rsvp_url}\n\n"
+        f"Meeting-Link: {meeting_url(room_name)}"
+    )
+
+
+def send_meeting_rsvp_email(
+    *,
+    to_email: str,
+    response_token: str,
+    title: str,
+    scheduled_at: datetime | None,
+    organizer_name: str,
+    room_name: str,
+) -> bool:
+    """Sends one attendee their RSVP token-link via the existing
+    provider-agnostic send_plain_email (Resend/SMTP fallback, same as every
+    other transactional email this app sends) - independent of, and in
+    addition to, the Outlook/mailbox.org calendar invite sent alongside it."""
+    settings = get_settings()
+    rsvp_url = f"{settings.invite_base_url}/meetings/rsvp/{response_token}"
+    return send_plain_email(
+        to_email=to_email,
+        subject=_rsvp_subject(title),
+        body=_rsvp_body_text(
+            title=title,
+            scheduled_at=scheduled_at,
+            organizer_name=organizer_name,
+            room_name=room_name,
+            rsvp_url=rsvp_url,
+        ),
+        settings=settings,
+    )
+
+
+def get_attendee_by_token(db: Session, *, token: str) -> MeetingAttendee:
+    attendee = db.scalar(select(MeetingAttendee).where(MeetingAttendee.response_token == token))
+    if not attendee:
+        raise HTTPException(status_code=404, detail="not_found")
+    return attendee
+
+
+def rsvp_info(db: Session, *, token: str) -> dict[str, Any]:
+    """Public (unauthenticated) view for the RSVP page - deliberately a
+    minimal, separate shape from _serialize: it must never leak the rest of
+    the attendee list or any other meeting detail to whoever holds this one
+    token."""
+    attendee = get_attendee_by_token(db, token=token)
+    meeting = get_meeting(db, meeting_id=attendee.meeting_id)
+    return {
+        "title": meeting.title or "Meeting",
+        "scheduled_at": _as_utc(meeting.scheduled_at).isoformat() if meeting.scheduled_at else None,
+        "duration_minutes": meeting.duration_minutes,
+        "timezone": meeting.timezone or "UTC",
+        "organizer_name": meeting.created_by_name,
+        "meeting_status": meeting.status or "scheduled",
+        "your_status": attendee.status or "pending",
+    }
+
+
+def set_attendee_rsvp_status(db: Session, *, token: str, status: str) -> dict[str, Any]:
+    attendee = get_attendee_by_token(db, token=token)
+    attendee.status = status
+    db.commit()
+    return rsvp_info(db, token=token)
 
 
 def set_meeting_external_ids(
@@ -763,6 +889,39 @@ def _reminder_body_text(meeting: Meeting) -> str:
     )
 
 
+async def _send_signal_reminder(db: Session, *, meeting: Meeting, organizer_id: str) -> bool:
+    """Best-effort extra "note to self" Signal reminder to the organizer's
+    own linked number - sent alongside, never instead of, the email
+    reminder in send_meeting_reminder below, and never sent to attendees
+    (plain e-mail addresses with no phone/account link - see the Meetings
+    expansion plan's "nur Organisator" scope decision). Skipped silently
+    (not an error, and never allowed to raise into the caller) if the
+    feature flag is off, Signal isn't configured for this app at all, or
+    the organizer simply hasn't linked an account."""
+    from . import signal_service
+    from .user_integration_store import get_user_integration, read_user_access_token
+
+    settings = get_settings()
+    if not settings.meeting_signal_reminders_enabled or not signal_service.signal_configured():
+        return False
+
+    row = get_user_integration(db, user_id=organizer_id, provider="signal")
+    if not row:
+        return False
+    number = read_user_access_token(row)
+    if not number:
+        return False
+
+    try:
+        await signal_service.send_signal_message(
+            db, user_id=organizer_id, to_number=number, text=_reminder_body_text(meeting)
+        )
+        return True
+    except Exception:  # noqa: BLE001 - a Signal failure must never block/skip the email reminder
+        logger.exception("Signal meeting reminder failed for meeting %s", meeting.id)
+        return False
+
+
 async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
     """Sends a reminder email to the organizer (`created_by`) and every
     attendee of `meeting`. Tries the organizer's connected Outlook mail
@@ -774,6 +933,11 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
     invites. If the organizer has neither integration connected, sending is
     skipped - that's not an error.
 
+    Also attempts an independent Signal "note to self" reminder to the
+    organizer (see _send_signal_reminder) - a failure or skip on either
+    channel never affects the other; the return value is true if either one
+    actually sent.
+
     Always sets meeting.reminder_sent_at on the way out - sent, skipped, or
     failed alike - in a `finally`, so an unexpected exception from an
     integration call can't leave the meeting stuck being retried by every
@@ -783,19 +947,23 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
     from .mailbox_org_service import send_reminder_email as send_mailbox_org_reminder
     from .user_integration_store import get_user_integration
 
-    sent = False
+    email_sent = False
+    signal_sent = False
     try:
         organizer_id = meeting.created_by_id or ""
         organizer = db.get(UserAccount, organizer_id) if organizer_id else None
         organizer_email = (organizer.email if organizer else "") or ""
         organizer_name = meeting.created_by_name or (organizer.name if organizer else "") or DEFAULT_ORGANIZER_NAME
 
+        if organizer_id:
+            signal_sent = await _send_signal_reminder(db, meeting=meeting, organizer_id=organizer_id)
+
         recipients = sorted(
             {attendee.email for attendee in (meeting.attendees or []) if attendee.email}
             | ({organizer_email} if organizer_email else set())
         )
         if not recipients or not organizer_id:
-            return sent
+            return email_sent or signal_sent
 
         subject = _reminder_subject(meeting)
         body_text = _reminder_body_text(meeting)
@@ -803,7 +971,7 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
         outlook_row = get_user_integration(db, user_id=organizer_id, provider="outlook")
         if outlook_row and outlook_row.mail_enabled:
             try:
-                sent = await outlook_service.send_reminder_email(
+                email_sent = await outlook_service.send_reminder_email(
                     db,
                     user_id=organizer_id,
                     to_emails=recipients,
@@ -812,13 +980,13 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
                 )
             except Exception:  # noqa: BLE001 - never let a Graph failure block the mailbox.org fallback
                 logger.exception("Outlook meeting reminder failed for meeting %s", meeting.id)
-                sent = False
+                email_sent = False
 
-        if not sent:
+        if not email_sent:
             mailbox_row = get_user_integration(db, user_id=organizer_id, provider="mailbox_org")
             if mailbox_row and mailbox_row.mail_enabled:
                 try:
-                    sent = send_mailbox_org_reminder(
+                    email_sent = send_mailbox_org_reminder(
                         db,
                         user_id=organizer_id,
                         organizer_name=organizer_name,
@@ -828,9 +996,9 @@ async def send_meeting_reminder(db: Session, *, meeting: Meeting) -> bool:
                     )
                 except Exception:  # noqa: BLE001 - still mark the meeting as handled below
                     logger.exception("mailbox.org meeting reminder failed for meeting %s", meeting.id)
-                    sent = False
+                    email_sent = False
 
-        return sent
+        return email_sent or signal_sent
     finally:
         meeting.reminder_sent_at = datetime.now(timezone.utc)
         db.commit()

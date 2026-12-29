@@ -20,6 +20,7 @@ from ..meeting_service import (
     create_meeting,
     find_overlapping_meetings,
     generate_occurrence_datetimes,
+    get_attendee_tokens,
     get_meeting,
     list_meeting_history,
     list_recent_meetings,
@@ -27,8 +28,12 @@ from ..meeting_service import (
     meeting_url,
     parse_attendee_emails,
     resolve_recurrence_count,
+    rsvp_info,
     schedule_meeting,
+    send_meeting_rsvp_email,
+    set_attendee_rsvp_status,
     set_meeting_external_ids,
+    set_meeting_notes,
     update_meeting,
 )
 from ..mailbox_org_service import (
@@ -46,6 +51,8 @@ from ..roles import ADMIN_ROLES
 from ..schemas import (
     MeetingConflictCheckRequest,
     MeetingCreateRequest,
+    MeetingNotesUpdateRequest,
+    MeetingRsvpStatusRequest,
     MeetingScheduleRequest,
     MeetingUpdateRequest,
 )
@@ -65,6 +72,47 @@ def _require_meeting_permission(meeting: Meeting, user: dict) -> None:
     if user.get("role") in ADMIN_ROLES:
         return
     raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _send_rsvp_invites(db: Session, *, meeting: dict, emails: list[str]) -> None:
+    """Sends an RSVP invite email (with that attendee's own token-link) to
+    each of `emails` - best-effort, like the calendar-invite sync below: a
+    delivery failure here must not fail the schedule/update request itself.
+    Only ever called with newly added attendees, so an attendee who was
+    already on the meeting never gets a second invite email."""
+    if not emails:
+        return
+    tokens = get_attendee_tokens(db, meeting_id=meeting["id"], emails=emails)
+    scheduled_at = datetime.fromisoformat(meeting["scheduled_at"]) if meeting["scheduled_at"] else None
+    for email in emails:
+        token = tokens.get(email)
+        if not token:
+            continue
+        try:
+            send_meeting_rsvp_email(
+                to_email=email,
+                response_token=token,
+                title=meeting["title"],
+                scheduled_at=scheduled_at,
+                organizer_name=meeting["created_by_name"],
+                room_name=meeting["room_name"],
+            )
+        except Exception:
+            logger.exception("RSVP email failed to send to %s for meeting %s", email, meeting["id"])
+
+
+# --- public RSVP routes (no auth - see schemas.MeetingRsvpStatusRequest and
+# meeting_service.rsvp_info/set_attendee_rsvp_status) ----------------------
+
+
+@router.get("/rsvp/{token}")
+def meetings_rsvp_info(token: str, db: Session = Depends(get_db)) -> dict:
+    return rsvp_info(db, token=token)
+
+
+@router.post("/rsvp/{token}")
+def meetings_rsvp_respond(token: str, payload: MeetingRsvpStatusRequest, db: Session = Depends(get_db)) -> dict:
+    return set_attendee_rsvp_status(db, token=token, status=payload.status)
 
 
 @router.get("")
@@ -269,6 +317,7 @@ async def _schedule_recurring_meetings(
             user=user,
             title=payload.title,
             description=payload.description,
+            agenda=payload.agenda,
             scheduled_at=occurrence_at,
             duration_minutes=payload.duration_minutes,
             timezone_name=payload.timezone,
@@ -278,6 +327,7 @@ async def _schedule_recurring_meetings(
             recurrence_index=index,
         )
         meetings.append(meeting)
+        _send_rsvp_invites(db, meeting=meeting, emails=attendee_emails)
 
         try:
             instance_outlook_invited, instance_mailbox_org_invited = await _sync_calendar_for_schedule(
@@ -325,11 +375,13 @@ async def meetings_schedule(
         user=user,
         title=payload.title,
         description=payload.description,
+        agenda=payload.agenda,
         scheduled_at=payload.scheduled_at,
         duration_minutes=payload.duration_minutes,
         timezone_name=payload.timezone,
         attendee_emails=attendee_emails,
     )
+    _send_rsvp_invites(db, meeting=meeting, emails=attendee_emails)
     outlook_invited, mailbox_org_invited = await _sync_calendar_for_schedule(
         db,
         user=user,
@@ -472,6 +524,7 @@ async def meetings_update(
         meeting_id=meeting_id,
         title=payload.title,
         description=payload.description,
+        agenda=payload.agenda,
         scheduled_at=payload.scheduled_at,
         duration_minutes=payload.duration_minutes,
         timezone_name=payload.timezone,
@@ -485,6 +538,7 @@ async def meetings_update(
     outlook_updated = False
     mailbox_org_updated = False
     for instance in result["instances"]:
+        _send_rsvp_invites(db, meeting=instance["meeting"], emails=instance["added_attendees"])
         instance_outlook_updated, instance_mailbox_org_updated = await _sync_calendar_for_update(
             db, user=user, instance=instance
         )
@@ -497,6 +551,24 @@ async def meetings_update(
         "outlook_updated": outlook_updated,
         "mailbox_org_updated": mailbox_org_updated,
     }
+
+
+@router.patch("/{meeting_id}/notes")
+def meetings_update_notes(
+    meeting_id: str,
+    payload: MeetingNotesUpdateRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    # Deliberately does not call _assert_editable (via update_meeting) - notes
+    # may be written during or after the meeting, including on one that has
+    # already started, ended, or been cancelled. Same creator-or-it_master
+    # permission as every other meeting mutation, though.
+    row = get_meeting(db, meeting_id=meeting_id)
+    _require_meeting_permission(row, user)
+
+    meeting = set_meeting_notes(db, meeting_id=meeting_id, notes=payload.notes)
+    return {"meeting": meeting}
 
 
 async def _sync_calendar_for_cancel(db: Session, *, user: dict, instance: dict[str, Any]) -> tuple[bool, bool]:

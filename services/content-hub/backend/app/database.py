@@ -365,6 +365,14 @@ class Meeting(Base):
     # it keeps showing up in history/audit contexts.
     status: Mapped[str] = mapped_column(String(20), default="scheduled")
     description: Mapped[str] = mapped_column(Text, default="")
+    # Pre-meeting agenda, edited the same way as title/description (only
+    # while the meeting is still editable - see _assert_editable).
+    agenda: Mapped[str] = mapped_column(Text, default="")
+    # Post-meeting notes/minutes. Unlike every other field, these can be
+    # added or changed at any time, including after the meeting has started,
+    # ended, or even been cancelled - see set_meeting_notes, which
+    # deliberately skips _assert_editable.
+    notes: Mapped[str] = mapped_column(Text, default="")
     # IANA zone the organizer picked the meeting in (e.g. "Europe/Berlin");
     # scheduled_at itself always stays UTC - this is only used to render the
     # "configured time" alongside each viewer's own local time.
@@ -409,6 +417,16 @@ class MeetingAttendee(Base):
     meeting_id: Mapped[str] = mapped_column(String(36), ForeignKey("meetings.id", ondelete="CASCADE"), index=True)
     email: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    # "pending" | "accepted" | "declined" | "tentative" - set by the attendee
+    # themselves via the token-link RSVP page (routes/meetings.py's public
+    # rsvp endpoints), never by the organizer.
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    # Unique, unguessable token identifying this one attendee row, used by
+    # the public (unauthenticated) RSVP link mailed to them - same
+    # token-in-URL pattern as routes/shop.py's order access_token and
+    # routes/auth.py's invite token. Generated once, at insert time, and
+    # never changes or needs to be looked up any other way.
+    response_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
 
 
 class ImapMailAccount(Base):

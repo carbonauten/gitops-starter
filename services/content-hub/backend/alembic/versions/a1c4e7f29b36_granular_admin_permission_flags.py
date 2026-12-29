@@ -1,7 +1,7 @@
 """granular admin permission flags (article approval + 6 delegable admin flags)
 
 Revision ID: a1c4e7f29b36
-Revises: f3b8c1d6a924
+Revises: b2d4f9a63c71
 Create Date: 2026-12-22 00:00:00.000002
 
 """
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'a1c4e7f29b36'
-down_revision: Union[str, None] = 'f3b8c1d6a924'
+down_revision: Union[str, None] = 'b2d4f9a63c71'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

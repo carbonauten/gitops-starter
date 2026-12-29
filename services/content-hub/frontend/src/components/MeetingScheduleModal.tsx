@@ -10,6 +10,7 @@ import { browserTimezone, isoToZonedDateTime, zonedDateTimeToIso } from "../util
 export type MeetingScheduleFormValues = {
   title: string;
   description: string;
+  agenda: string;
   scheduled_at: string;
   duration_minutes: number;
   timezone: string;
@@ -50,6 +51,7 @@ export function MeetingScheduleModal({
   const [timezone, setTimezone] = useState(initialValues?.timezone || browserTimezone());
   const [title, setTitle] = useState(initialValues?.title || "");
   const [description, setDescription] = useState(initialValues?.description || "");
+  const [agenda, setAgenda] = useState(initialValues?.agenda || "");
   const initialDateTime = initialValues
     ? isoToZonedDateTime(initialValues.scheduled_at, initialValues.timezone || timezone)
     : defaultDateTime(timezone);
@@ -105,6 +107,7 @@ export function MeetingScheduleModal({
       await onSubmit({
         title,
         description,
+        agenda,
         scheduled_at: scheduledAt,
         duration_minutes: duration,
         timezone,
@@ -149,6 +152,15 @@ export function MeetingScheduleModal({
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               placeholder={t("meetings.scheduleDescriptionPlaceholder")}
+              rows={3}
+            />
+          </label>
+          <label>
+            {t("meetings.scheduleAgendaLabel")}
+            <textarea
+              value={agenda}
+              onChange={(event) => setAgenda(event.target.value)}
+              placeholder={t("meetings.scheduleAgendaPlaceholder")}
               rows={3}
             />
           </label>

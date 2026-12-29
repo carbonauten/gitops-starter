@@ -123,7 +123,7 @@ export function WebsiteMonitoringPage() {
                   {data.top_pages.map((item) => (
                     <li key={item.key}>
                       <div className="analytics-bar-meta">
-                        <span>{item.key}</span>
+                        <span title={item.key}>{item.key}</span>
                         <strong>{item.count}</strong>
                       </div>
                       <div className="analytics-bar-track" aria-hidden="true">
@@ -149,7 +149,7 @@ export function WebsiteMonitoringPage() {
                   {data.top_referrers.map((item) => (
                     <li key={item.key}>
                       <div className="analytics-bar-meta">
-                        <span>{item.key === "direct" ? t("websiteMonitoring.direct") : item.key}</span>
+                        <span title={item.key}>{item.key === "direct" ? t("websiteMonitoring.direct") : item.key}</span>
                         <strong>{item.count}</strong>
                       </div>
                       <div className="analytics-bar-track" aria-hidden="true">
