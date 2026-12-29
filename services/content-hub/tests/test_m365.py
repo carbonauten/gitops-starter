@@ -247,6 +247,29 @@ def test_editor_cannot_list_groups(auth_client):
     assert auth_client.get("/api/m365/groups").status_code == 403
 
 
+def test_employee_manager_can_list_groups_for_mapping(it_auth_client):
+    created = it_auth_client.post(
+        "/api/user/users",
+        json={
+            "email": "hr-groups@example.com",
+            "name": "HR Groups",
+            "password": "password123",
+            "role": "editor",
+            "can_manage_employees": True,
+        },
+    )
+    assert created.status_code == 200
+    login = it_auth_client.post(
+        "/api/auth/login",
+        json={"email": "hr-groups@example.com", "password": "password123"},
+    )
+    assert login.status_code == 200
+
+    response = it_auth_client.get("/api/m365/groups")
+    assert response.status_code == 200
+    assert it_auth_client.get("/api/m365/users").status_code == 403
+
+
 def test_it_master_lists_mock_licenses(it_auth_client):
     response = it_auth_client.get("/api/m365/licenses")
     assert response.status_code == 200

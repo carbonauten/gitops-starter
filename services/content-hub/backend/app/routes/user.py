@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..audit_service import log_audit
 from ..auth import get_session, set_session
 from ..config import get_settings
-from ..database import UserAccount, get_db
+from ..database import EntraGroupRoleMapping, UserAccount, get_db
 from ..dependencies import get_current_user, require_employee_manager
 from ..entra_group_service import (
     create_group_mapping,
@@ -34,6 +34,7 @@ from ..user_service import (
     update_user_active,
     update_user_department,
     update_user_password,
+    forbid_granting_unowned_flags,
     update_user_permission_flag,
     update_user_role,
     users_to_sessions,
@@ -159,6 +160,8 @@ def create_user(
     if payload.role == "it_master" and admin.get("role") != "it_master":
         raise HTTPException(status_code=403, detail="forbidden")
     payload_data = payload.model_dump()
+    permission_flags = {field: payload_data[field] for field in PERMISSION_FLAG_FIELDS}
+    forbid_granting_unowned_flags(admin, permission_flags)
     user = create_user_account(
         db,
         email=payload.email,
@@ -166,7 +169,7 @@ def create_user(
         password=payload.password,
         role=payload.role,
         department_id=payload.department_id,
-        permission_flags={field: payload_data[field] for field in PERMISSION_FLAG_FIELDS},
+        permission_flags=permission_flags,
     )
     log_audit(
         db,
@@ -215,7 +218,7 @@ def set_user_permission_flag(
         raise HTTPException(status_code=404, detail="not_found")
     previous = db.get(UserAccount, user_id)
     previous_flag = getattr(previous, field, None) if previous else None
-    user = update_user_permission_flag(db, user_id, field, payload.enabled, actor_role=admin.get("role") or "")
+    user = update_user_permission_flag(db, user_id, field, payload.enabled, actor=admin)
     log_audit(
         db,
         entity_type="user",
@@ -396,6 +399,11 @@ def delete_group_mapping_route(
     db: Session = Depends(get_db),
     admin: dict = Depends(require_employee_manager),
 ) -> Response:
+    mapping = db.get(EntraGroupRoleMapping, mapping_id)
+    if not mapping:
+        raise HTTPException(status_code=404, detail="not_found")
+    if mapping.role == "it_master" and admin.get("role") != "it_master":
+        raise HTTPException(status_code=403, detail="forbidden")
     delete_group_mapping(db, mapping_id)
     log_audit(
         db,

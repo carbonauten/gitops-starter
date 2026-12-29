@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..audit_service import log_audit
 from ..database import get_db
-from ..dependencies import require_m365_manager
+from ..dependencies import require_m365_manager, require_m365_or_employee_manager
 from ..graph_directory_service import (
     assign_license,
     create_directory_user,
@@ -139,7 +139,7 @@ async def m365_reset_password(
 
 
 @router.get("/groups")
-async def m365_groups(q: str = "", _user: dict = Depends(require_m365_manager)) -> dict:
+async def m365_groups(q: str = "", _user: dict = Depends(require_m365_or_employee_manager)) -> dict:
     return {"groups": await list_directory_groups(query=q)}
 
 

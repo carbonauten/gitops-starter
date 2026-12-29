@@ -355,15 +355,30 @@ def update_user_department(
 PERMISSION_FLAG_FIELDS = tuple(field for field, _ in PERMISSION_FLAGS)
 
 
+def forbid_granting_unowned_flags(actor: dict, flags: dict[str, bool]) -> None:
+    # A delegated employee manager may hand out only the admin flags they
+    # themselves already hold. Otherwise they could mint a second account
+    # with M365/IMAP/audit access and sign in as that account.
+    if actor.get("role") == ROLE_IT_MASTER:
+        return
+    for field, enabled in flags.items():
+        if enabled and not actor.get(field):
+            raise HTTPException(status_code=403, detail="forbidden")
+
+
 def update_user_permission_flag(
-    db: Session, user_id: str, field: str, flag: bool, *, actor_role: str
+    db: Session, user_id: str, field: str, flag: bool, *, actor: dict
 ) -> UserAccount:
     if field not in PERMISSION_FLAG_FIELDS:
         raise HTTPException(status_code=422, detail="validation")
     user = db.get(UserAccount, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="not_found")
+    actor_role = actor.get("role") or ""
     _forbid_non_it_master_targeting_it_master(user, actor_role)
+    if actor_role != ROLE_IT_MASTER and user.id == actor.get("db_id"):
+        raise HTTPException(status_code=403, detail="forbidden")
+    forbid_granting_unowned_flags(actor, {field: bool(flag)})
     if user.role == ROLE_IT_MASTER:
         setattr(user, field, True)
     else:

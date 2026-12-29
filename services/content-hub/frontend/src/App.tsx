@@ -62,6 +62,28 @@ function ShopManageRoute({ children }: { children: React.ReactNode }) {
   return <Layout>{children}</Layout>;
 }
 
+function PermissionRoute({
+  allowed,
+  children,
+}: {
+  allowed: boolean;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="center-screen" style={{ fontSize: "1.1rem", color: "#334155" }}>
+        {t("common.loading")}
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  if (!allowed) return <Navigate to="/" replace />;
+  return <Layout>{children}</Layout>;
+}
+
 function WordPressRoute({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { user, loading } = useAuth();
@@ -142,6 +164,15 @@ function MarketingLegalRoute({ variant }: { variant: "impressum" | "datenschutz"
 }
 
 export default function App() {
+  const {
+    canManageEmployees,
+    canManageM365,
+    canManageMailServer,
+    canManageImap,
+    canManageDevices,
+    canViewAuditLog,
+  } = usePermissions();
+
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -322,33 +353,33 @@ export default function App() {
       <Route
         path="/m365"
         element={
-          <MasterRoute>
+          <PermissionRoute allowed={canManageM365}>
             <M365AdminPage />
-          </MasterRoute>
+          </PermissionRoute>
         }
       />
       <Route
         path="/mail-server"
         element={
-          <MasterRoute>
+          <PermissionRoute allowed={canManageMailServer}>
             <MailServerPage />
-          </MasterRoute>
+          </PermissionRoute>
         }
       />
       <Route
         path="/imap-mail"
         element={
-          <MasterRoute>
+          <PermissionRoute allowed={canManageImap}>
             <ImapMailPage />
-          </MasterRoute>
+          </PermissionRoute>
         }
       />
       <Route
         path="/device-management"
         element={
-          <MasterRoute>
+          <PermissionRoute allowed={canManageDevices}>
             <DeviceManagementPage />
-          </MasterRoute>
+          </PermissionRoute>
         }
       />
       <Route
@@ -370,9 +401,9 @@ export default function App() {
       <Route
         path="/users"
         element={
-          <MasterRoute>
+          <PermissionRoute allowed={canManageEmployees}>
             <UsersAdminPage />
-          </MasterRoute>
+          </PermissionRoute>
         }
       />
       <Route
@@ -427,9 +458,9 @@ export default function App() {
       <Route
         path="/audit"
         element={
-          <MasterRoute>
+          <PermissionRoute allowed={canViewAuditLog}>
             <AuditLogPage />
-          </MasterRoute>
+          </PermissionRoute>
         }
       />
       <Route path="*" element={<Navigate to="/" replace />} />

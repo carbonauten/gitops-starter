@@ -29,6 +29,7 @@ import {
   type UserInvite,
 } from "../api/client";
 import { UserPermissionsModal } from "../components/UserPermissionsModal";
+import { usePermissions } from "../hooks/usePermissions";
 
 const ROLES: User["role"][] = ["it_master", "editor", "engineering", "viewer"];
 
@@ -43,6 +44,10 @@ function slugifyDepartmentCode(name: string): string {
 
 export function UsersAdminPage() {
   const { t } = useTranslation();
+  const { user: currentUser, isItMaster } = usePermissions();
+  const assignableRoles = isItMaster ? ROLES : ROLES.filter((role) => role !== "it_master");
+  const roleOptionsFor = (role: User["role"]) =>
+    role === "it_master" && !assignableRoles.includes("it_master") ? ROLES : assignableRoles;
   const [tab, setTab] = useState<"employees" | "invites" | "departments" | "groups">("employees");
   const [users, setUsers] = useState<User[]>([]);
   const [invites, setInvites] = useState<UserInvite[]>([]);
@@ -460,7 +465,7 @@ export function UsersAdminPage() {
               value={newUserRole}
               onChange={(event) => setNewUserRole(event.target.value as User["role"])}
             >
-              {ROLES.map((role) => (
+              {assignableRoles.map((role) => (
                 <option key={role} value={role}>
                   {t(`users.roles.${role}`)}
                 </option>
@@ -535,7 +540,7 @@ export function UsersAdminPage() {
                           void handleRoleChange(user, event.target.value as User["role"])
                         }
                       >
-                        {ROLES.map((role) => (
+                        {roleOptionsFor(user.role).map((role) => (
                           <option key={role} value={role}>
                             {t(`users.roles.${role}`)}
                           </option>
@@ -619,7 +624,7 @@ export function UsersAdminPage() {
                 value={inviteRole}
                 onChange={(event) => setInviteRole(event.target.value as User["role"])}
               >
-                {ROLES.map((role) => (
+                {assignableRoles.map((role) => (
                   <option key={role} value={role}>
                     {t(`users.roles.${role}`)}
                   </option>
@@ -842,7 +847,7 @@ export function UsersAdminPage() {
                 value={newMappingRole}
                 onChange={(event) => setNewMappingRole(event.target.value as User["role"])}
               >
-                {ROLES.map((role) => (
+                {assignableRoles.map((role) => (
                   <option key={role} value={role}>
                     {t(`users.roles.${role}`)}
                   </option>
@@ -876,7 +881,7 @@ export function UsersAdminPage() {
                         <button
                           type="button"
                           className="ghost-button"
-                          disabled={busyId === mapping.id}
+                          disabled={busyId === mapping.id || (!isItMaster && mapping.role === "it_master")}
                           onClick={() => void handleDeleteGroupMapping(mapping)}
                         >
                           {t("departments.delete")}
@@ -900,6 +905,7 @@ export function UsersAdminPage() {
           return (
             <UserPermissionsModal
               user={permissionsUser}
+              actor={currentUser}
               busy={busyId === permissionsUser.db_id}
               onToggle={(flag, enabled) => void handlePermissionFlagChange(permissionsUser, flag, enabled)}
               onClose={() => setPermissionsUserId(null)}
