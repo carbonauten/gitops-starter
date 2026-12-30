@@ -57,7 +57,7 @@ def _publish_redirect(status: str, provider: str) -> RedirectResponse:
 
 
 def _mail_redirect(status: str) -> RedirectResponse:
-    return RedirectResponse(url=f"/mail?outlook={status}", status_code=302)
+    return RedirectResponse(url=f"/imap-mail?outlook={status}", status_code=302)
 
 
 @router.get("/status")

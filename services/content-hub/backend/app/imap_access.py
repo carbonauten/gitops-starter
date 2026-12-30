@@ -30,8 +30,9 @@ def mailbox_kind(user_email: str, username: str) -> str:
 def user_can_use_mailbox(user: dict[str, Any], username: str) -> bool:
     """Daily mail use: own addresses plus shared info@ mailboxes.
 
-    IT-Masters keep access to every connected mailbox so they can still
-    administer addresses such as noreply@ that nobody reads day to day.
+    IT-Masters keep API access to every connected mailbox so they can still
+    administer addresses such as noreply@. The default inbox UI still shows
+    only own and info mailboxes until an IT-Master opens Weitere Postfächer.
     """
     if (user.get("role") or "") == ROLE_IT_MASTER:
         return True

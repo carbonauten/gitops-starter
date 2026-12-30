@@ -68,7 +68,7 @@ export function PublishCalendarPage() {
           <p className="muted">{t("calendar.pageSubtitle")}</p>
         </div>
         <div className="row-actions">
-          <Link to="/mail" className="ghost-button link-button">
+          <Link to="/imap-mail" className="ghost-button link-button">
             {t("calendar.openMail")}
           </Link>
           <Link to="/publish" className="ghost-button link-button">
@@ -93,7 +93,7 @@ export function PublishCalendarPage() {
           <li>{t("calendar.outlookFeatureCalendar")}</li>
           <li>
             {t("calendar.outlookFeatureMail")}{" "}
-            <Link to="/mail">{t("calendar.openMail")}</Link>
+            <Link to="/imap-mail">{t("calendar.openMail")}</Link>
           </li>
         </ul>
         {outlook?.oauth_available ? (

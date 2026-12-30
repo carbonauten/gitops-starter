@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { Layout } from "./components/Layout";
@@ -24,7 +24,6 @@ import { DeviceManagementPage } from "./pages/DeviceManagementPage";
 import { UsersAdminPage } from "./pages/UsersAdminPage";
 import { SearchPage } from "./pages/SearchPage";
 import { PublishCalendarPage } from "./pages/PublishCalendarPage";
-import { OutlookMailPage } from "./pages/OutlookMailPage";
 import { SignalPage } from "./pages/SignalPage";
 import { MailboxOrgPage } from "./pages/MailboxOrgPage";
 import { MeetingsPage } from "./pages/MeetingsPage";
@@ -101,6 +100,11 @@ function WordPressRoute({ children }: { children: React.ReactNode }) {
   return <Layout>{children}</Layout>;
 }
 
+function RetiredOutlookMailRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/imap-mail${location.search}`} replace />;
+}
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { user, loading } = useAuth();
@@ -168,7 +172,6 @@ export default function App() {
     canManageEmployees,
     canManageM365,
     canManageMailServer,
-    canManageImap,
     canManageDevices,
     canViewAuditLog,
   } = usePermissions();
@@ -233,7 +236,7 @@ export default function App() {
         path="/mail"
         element={
           <ProtectedRoute>
-            <OutlookMailPage />
+            <RetiredOutlookMailRedirect />
           </ProtectedRoute>
         }
       />
@@ -369,9 +372,9 @@ export default function App() {
       <Route
         path="/imap-mail"
         element={
-          <PermissionRoute allowed={canManageImap}>
+          <ProtectedRoute>
             <ImapMailPage />
-          </PermissionRoute>
+          </ProtectedRoute>
         }
       />
       <Route

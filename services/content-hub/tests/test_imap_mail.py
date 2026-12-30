@@ -157,9 +157,10 @@ def _create_account(it_auth_client) -> dict:
     return response.json()["account"]
 
 
-def test_editor_cannot_manage_imap_accounts(auth_client):
+def test_editor_can_list_imap_accounts_without_admin_flag(auth_client):
     response = auth_client.get("/api/imap-mail/accounts")
-    assert response.status_code == 403
+    assert response.status_code == 200
+    assert response.json()["accounts"] == []
 
 
 def test_it_master_creates_lists_and_deletes_account(it_auth_client):
@@ -576,12 +577,12 @@ def test_get_message_includes_threading_headers(it_auth_client):
 # --- Sending / replying ------------------------------------------------------
 
 
-def test_editor_cannot_send_mail(auth_client):
+def test_editor_cannot_send_from_unknown_mailbox(auth_client):
     response = auth_client.post(
         "/api/imap-mail/accounts/some-id/send",
         json={"to": ["x@test.de"], "subject": "x", "body_text": "y"},
     )
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_send_message_success(it_auth_client):
@@ -813,9 +814,9 @@ def test_test_saved_account_reports_login_failure(it_auth_client):
     it_auth_client.delete(f"/api/imap-mail/accounts/{account['id']}")
 
 
-def test_editor_cannot_test_saved_account(auth_client):
+def test_editor_cannot_test_unknown_saved_account(auth_client):
     response = auth_client.post("/api/imap-mail/accounts/does-not-matter/test")
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def _create_named_account(it_auth_client, username: str, label: str | None = None) -> dict:
@@ -836,7 +837,7 @@ def _create_named_account(it_auth_client, username: str, label: str | None = Non
     return response.json()["account"]
 
 
-def _create_imap_delegate(it_auth_client, email: str) -> None:
+def _create_imap_user(it_auth_client, email: str) -> None:
     created = it_auth_client.post(
         "/api/user/users",
         json={
@@ -844,7 +845,6 @@ def _create_imap_delegate(it_auth_client, email: str) -> None:
             "name": email.split("@")[0],
             "password": "password123",
             "role": "editor",
-            "can_manage_imap": True,
         },
     )
     assert created.status_code == 200, created.text
@@ -868,7 +868,7 @@ def test_mailbox_access_helpers():
     assert not user_can_manage_mailboxes(torsten)
 
 
-def test_imap_delegate_sees_own_and_info_mailboxes_only(it_auth_client):
+def test_editor_sees_own_and_info_mailboxes_only(it_auth_client):
     info = _create_named_account(it_auth_client, "info@carbonauten.com", "Info")
     own = _create_named_account(it_auth_client, "torsten.becker@elphen.ag", "Torsten")
     other = _create_named_account(it_auth_client, "noreply@elphen.ag", "Noreply")
@@ -879,7 +879,7 @@ def test_imap_delegate_sees_own_and_info_mailboxes_only(it_auth_client):
     it_usernames = {entry["username"] for entry in listing_it.json()["accounts"]}
     assert {"info@carbonauten.com", "torsten.becker@elphen.ag", "noreply@elphen.ag", "christoph.hiemer@elphen.ag"} <= it_usernames
 
-    _create_imap_delegate(it_auth_client, "torsten.becker@elphen.ag")
+    _create_imap_user(it_auth_client, "torsten.becker@elphen.ag")
     login = it_auth_client.post(
         "/api/auth/login",
         json={"email": "torsten.becker@elphen.ag", "password": "password123"},

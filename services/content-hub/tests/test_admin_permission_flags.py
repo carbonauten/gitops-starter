@@ -51,7 +51,6 @@ def test_editor_without_article_approval_flag_cannot_approve(auth_client, it_aut
 ADMIN_FLAG_ROUTES = [
     ("can_manage_m365", "/api/m365/users"),
     ("can_manage_mail_server", "/api/mail-server/status"),
-    ("can_manage_imap", "/api/imap-mail/accounts"),
     ("can_manage_devices", "/api/fleet-devices"),
     ("can_view_audit_log", "/api/audit"),
 ]
