@@ -28,7 +28,7 @@
     "users": "Employee management",
     "m365": "M365 admin",
     "mailServer": "Mail server (Mailcow)",
-    "imapMail": "Mailboxes (Strato)",
+    "imapMail": "Email",
     "deviceManagement": "Device management",
     "wordpress": "WordPress (Strato)",
     "openMenu": "Open menu",
@@ -1548,8 +1548,8 @@
     "pluginDeactivate": "Deactivate"
   },
   "imapMail": {
-    "title": "Mailboxes (Strato)",
-    "subtitle": "Read your Strato-hosted mailboxes inside the platform via IMAP - this is the mail server actually in use.",
+    "title": "Email",
+    "subtitle": "Read and send from your own addresses and the info mailboxes.",
     "newMailboxTitle": "Create a new mailbox manually",
     "newMailboxHint": "Strato has no API for this - new mailboxes are created in the Strato customer login (Mail → Mail management → Create new). Then connect it below with its credentials. Or use the automation further down instead.",
     "openStrato": "Open Strato login ↗",
@@ -1691,6 +1691,13 @@
     "createSectionHint": "only needed if the address does not exist at Strato yet",
     "mailErrorFix": "Edit credentials",
     "inboxTitle": "Inbox",
+    "ownMailboxes": "My addresses",
+    "infoMailboxes": "Info addresses",
+    "otherMailboxes": "Other mailboxes",
+    "showOtherMailboxes": "Show other mailboxes",
+    "hideOtherMailboxes": "Hide other mailboxes",
+    "emptyForUser": "No personal or info mailbox is connected for you yet. Please ask IT.",
+    "composeFrom": "From",
     "statusLoginFailed": "Login rejected: username or password is wrong.",
     "statusConnectFailed": "Server not reachable. Please check IMAP host and port (Strato: imap.strato.de, 993).",
     "statusFolderMissing": "The configured folder does not exist in this mailbox (default: INBOX)."

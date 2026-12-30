@@ -28,7 +28,7 @@
     "users": "Mitarbeiterverwaltung",
     "m365": "M365-Verwaltung",
     "mailServer": "Mail-Server (Mailcow)",
-    "imapMail": "Postfächer (Strato)",
+    "imapMail": "E-Mail",
     "deviceManagement": "Geräteverwaltung",
     "wordpress": "WordPress (Strato)",
     "openMenu": "Menü öffnen",
@@ -1548,8 +1548,8 @@
     "pluginDeactivate": "Deaktivieren"
   },
   "imapMail": {
-    "title": "Postfächer (Strato)",
-    "subtitle": "Die bei Strato gehosteten E-Mail-Postfächer per IMAP in der Plattform lesen — das ist der aktuell genutzte Mailserver.",
+    "title": "E-Mail",
+    "subtitle": "Hier liest und sendest du von deinen eigenen Adressen und den Info-Postfächern.",
     "newMailboxTitle": "Neues Postfach manuell anlegen",
     "newMailboxHint": "Strato bietet dafür keine Schnittstelle — neue Postfächer werden im Strato-Kundenlogin angelegt (E-Mail → E-Mail-Verwaltung → Neu anlegen). Danach hier unten mit den Zugangsdaten verbinden. Alternativ: die Automatisierung weiter unten.",
     "openStrato": "Strato-Login öffnen ↗",
@@ -1691,6 +1691,13 @@
     "createSectionHint": "nur nötig, wenn die Adresse bei Strato noch nicht existiert",
     "mailErrorFix": "Zugangsdaten bearbeiten",
     "inboxTitle": "Posteingang",
+    "ownMailboxes": "Meine Adressen",
+    "infoMailboxes": "Info-Adressen",
+    "otherMailboxes": "Weitere Postfächer",
+    "showOtherMailboxes": "Weitere Postfächer anzeigen",
+    "hideOtherMailboxes": "Weitere Postfächer ausblenden",
+    "emptyForUser": "Für dich ist noch kein eigenes oder Info-Postfach verbunden. Bitte die IT fragen.",
+    "composeFrom": "Von",
     "statusLoginFailed": "Anmeldung abgelehnt: Benutzername oder Passwort stimmt nicht.",
     "statusConnectFailed": "Server nicht erreichbar. Bitte IMAP-Host und Port prüfen (Strato: imap.strato.de, 993).",
     "statusFolderMissing": "Der eingestellte Ordner existiert in diesem Postfach nicht (Standard: INBOX)."

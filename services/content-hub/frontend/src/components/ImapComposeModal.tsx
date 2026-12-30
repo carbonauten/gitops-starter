@@ -17,6 +17,7 @@ function parseAddressList(raw: string): string[] {
 
 type Props = {
   mode: "compose" | "reply";
+  fromAddress?: string;
   initialTo?: string;
   initialCc?: string;
   initialSubject?: string;
@@ -27,6 +28,7 @@ type Props = {
 
 export function ImapComposeModal({
   mode,
+  fromAddress = "",
   initialTo = "",
   initialCc = "",
   initialSubject = "",
@@ -90,6 +92,12 @@ export function ImapComposeModal({
         ) : null}
 
         <form className="entra-setup-form" onSubmit={(event) => void handleSubmit(event)}>
+          {fromAddress ? (
+            <label>
+              {t("imapMail.composeFrom")}
+              <input value={fromAddress} readOnly disabled />
+            </label>
+          ) : null}
           <label>
             {t("imapMail.composeTo")}
             <input

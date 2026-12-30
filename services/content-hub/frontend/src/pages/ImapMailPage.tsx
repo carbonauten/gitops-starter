@@ -42,6 +42,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ImapComposeModal } from "../components/ImapComposeModal";
 import { LoadingState } from "../components/LoadingState";
 import { StratoCaptchaModal } from "../components/StratoCaptchaModal";
+import { useAuth } from "../hooks/useAuth";
 import { usePermissions } from "../hooks/usePermissions";
 
 function replySubjectPrefill(subject: string): string {
@@ -74,12 +75,30 @@ const STATUS_REASON_KEYS: Record<string, string> = {
   imap_folder_not_found: "imapMail.statusFolderMissing",
 };
 
-function readStoredAccountId(): string {
+function selectedAccountStorageKey(userEmail: string): string {
+  return `${SELECTED_ACCOUNT_KEY}:${userEmail.trim().toLowerCase()}`;
+}
+
+function readStoredAccountId(userEmail: string): string {
   try {
-    return window.localStorage.getItem(SELECTED_ACCOUNT_KEY) || "";
+    return window.localStorage.getItem(selectedAccountStorageKey(userEmail)) || "";
   } catch {
     return "";
   }
+}
+
+function mailboxLocalPart(address: string): string {
+  return address.trim().toLowerCase().split("@")[0] || "";
+}
+
+function mailboxKind(account: ImapAccount, userEmail: string): "own" | "info" | "other" {
+  if (account.kind === "own" || account.kind === "info" || account.kind === "other") {
+    return account.kind;
+  }
+  const local = mailboxLocalPart(account.username);
+  if (local && local === mailboxLocalPart(userEmail)) return "own";
+  if (local === "info") return "info";
+  return "other";
 }
 
 function scrollToAccountForm(focusField?: "password" | "username") {
@@ -101,6 +120,7 @@ function generatePassword(length = 16): string {
 
 export function ImapMailPage() {
   const { t, i18n } = useTranslation();
+  const { user } = useAuth();
   const { isItMaster } = usePermissions();
   const [accounts, setAccounts] = useState<ImapAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
@@ -108,6 +128,7 @@ export function ImapMailPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showAccountPanel, setShowAccountPanel] = useState(false);
+  const [showAllMailboxes, setShowAllMailboxes] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [setupGuideAccountId, setSetupGuideAccountId] = useState<string | null>(null);
 
@@ -210,12 +231,18 @@ export function ImapMailPage() {
     try {
       const list = await fetchImapAccounts();
       setAccounts(list);
-      if (list.length === 0) {
+      if (list.length === 0 && isItMaster) {
         setShowAccountPanel(true);
       }
       if (!selectedAccountId && list.length > 0) {
-        const stored = readStoredAccountId();
-        setSelectedAccountId(list.some((entry) => entry.id === stored) ? stored : list[0].id);
+        const email = user?.email || "";
+        const stored = readStoredAccountId(email);
+        const own = list.filter((entry) => mailboxKind(entry, email) === "own");
+        const info = list.filter((entry) => mailboxKind(entry, email) === "info");
+        const preferred = own.length > 0 ? own : info.length > 0 ? info : list;
+        const visible = [...own, ...info];
+        const storedVisible = (visible.length > 0 ? visible : list).some((entry) => entry.id === stored);
+        setSelectedAccountId(storedVisible ? stored : preferred[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -310,7 +337,7 @@ export function ImapMailPage() {
     setFolders([]);
     if (!selectedAccountId) return;
     try {
-      window.localStorage.setItem(SELECTED_ACCOUNT_KEY, selectedAccountId);
+      window.localStorage.setItem(selectedAccountStorageKey(user?.email || ""), selectedAccountId);
     } catch {
       // Private mode / blocked storage: just don't remember the choice.
     }
@@ -890,6 +917,46 @@ export function ImapMailPage() {
   }
 
   const unreadCount = messages.filter((message) => !message.is_read).length;
+  const userEmail = user?.email || "";
+  const ownAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "own");
+  const infoAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "info");
+  const otherAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "other");
+  const visibleAccounts =
+    isItMaster && showAllMailboxes ? accounts : [...ownAccounts, ...infoAccounts];
+  const visibleAccountIds = visibleAccounts.map((account) => account.id).join(",");
+  const selectedAccount = accounts.find((account) => account.id === selectedAccountId) || null;
+
+  useEffect(() => {
+    const ids = visibleAccountIds ? visibleAccountIds.split(",") : [];
+    if (ids.length === 0) {
+      if (selectedAccountId) setSelectedAccountId("");
+      return;
+    }
+    if (!ids.includes(selectedAccountId)) {
+      setSelectedAccountId(ids[0]);
+    }
+  }, [visibleAccountIds, selectedAccountId]);
+
+  function renderMailboxGroup(title: string, group: ImapAccount[]) {
+    if (group.length === 0) return null;
+    return (
+      <div className="imap-mailbox-group">
+        <p className="imap-mailbox-group-label">{title}</p>
+        <div className="imap-mailbox-chips">
+          {group.map((account) => (
+            <button
+              key={account.id}
+              type="button"
+              className={account.id === selectedAccountId ? "imap-mailbox-chip is-selected" : "imap-mailbox-chip"}
+              onClick={() => setSelectedAccountId(account.id)}
+            >
+              {account.username}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <section className="page">
@@ -902,11 +969,17 @@ export function ImapMailPage() {
       ) : null}
 
       {composeMode === "compose" ? (
-        <ImapComposeModal mode="compose" onSend={handleSendCompose} onClose={() => setComposeMode(null)} />
+        <ImapComposeModal
+          mode="compose"
+          fromAddress={selectedAccount?.username || ""}
+          onSend={handleSendCompose}
+          onClose={() => setComposeMode(null)}
+        />
       ) : null}
       {composeMode === "reply" && detail ? (
         <ImapComposeModal
           mode="reply"
+          fromAddress={selectedAccount?.username || ""}
           initialTo={detail.from.email}
           initialSubject={replySubjectPrefill(detail.subject)}
           initialBody={replyDraft}
@@ -921,12 +994,24 @@ export function ImapMailPage() {
           <p className="muted">{t("imapMail.subtitle")}</p>
         </div>
         <div className="row-actions">
-          <button type="button" className="primary-button" onClick={openConnectForm}>
-            {t("imapMail.connectButton")}
+          <button
+            type="button"
+            className="primary-button"
+            disabled={!selectedAccountId}
+            onClick={() => setComposeMode("compose")}
+          >
+            {t("imapMail.composeButton")}
           </button>
-          <button type="button" className="ghost-button" onClick={() => setShowAccountPanel((value) => !value)}>
-            {showAccountPanel ? t("imapMail.hideAccounts") : t("imapMail.manageAccounts")}
-          </button>
+          {isItMaster ? (
+            <>
+              <button type="button" className="ghost-button" onClick={openConnectForm}>
+                {t("imapMail.connectButton")}
+              </button>
+              <button type="button" className="ghost-button" onClick={() => setShowAccountPanel((value) => !value)}>
+                {showAccountPanel ? t("imapMail.hideAccounts") : t("imapMail.manageAccounts")}
+              </button>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -939,7 +1024,7 @@ export function ImapMailPage() {
 
       {loadingAccounts ? <LoadingState /> : null}
 
-      {!loadingAccounts && showAccountPanel ? (
+      {!loadingAccounts && isItMaster && showAccountPanel ? (
         <>
           {accounts.length > 0 ? (
             <div className="integration-connect-block">
@@ -1540,32 +1625,45 @@ export function ImapMailPage() {
         </>
       ) : null}
 
-      {!loadingAccounts && accounts.length === 0 && !showAccountPanel ? (
-        <EmptyState message={t("imapMail.empty")} icon="✉" />
+      {!loadingAccounts && visibleAccounts.length === 0 && !showAccountPanel ? (
+        <EmptyState message={isItMaster ? t("imapMail.empty") : t("imapMail.emptyForUser")} icon="✉" />
       ) : null}
 
-      {!loadingAccounts && accounts.length > 0 ? (
+      {!loadingAccounts && isItMaster && otherAccounts.length > 0 && visibleAccounts.length === 0 ? (
+        <p>
+          <button type="button" className="ghost-button" onClick={() => setShowAllMailboxes(true)}>
+            {t("imapMail.showOtherMailboxes")}
+          </button>
+        </p>
+      ) : null}
+
+      {!loadingAccounts && visibleAccounts.length > 0 ? (
         <section className="outlook-mail-panel">
+          <div className="imap-mailbox-switcher">
+            {renderMailboxGroup(t("imapMail.ownMailboxes"), ownAccounts)}
+            {renderMailboxGroup(t("imapMail.infoMailboxes"), infoAccounts)}
+            {isItMaster && showAllMailboxes ? renderMailboxGroup(t("imapMail.otherMailboxes"), otherAccounts) : null}
+            {isItMaster && otherAccounts.length > 0 ? (
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setShowAllMailboxes((value) => !value)}
+              >
+                {showAllMailboxes ? t("imapMail.hideOtherMailboxes") : t("imapMail.showOtherMailboxes")}
+              </button>
+            ) : null}
+          </div>
           <header className="outlook-mail-header">
             <div>
               <h2>
                 {t("imapMail.inboxTitle")}
+                {selectedAccount ? ` · ${selectedAccount.username}` : ""}
                 {unreadCount > 0 ? (
                   <span className="integration-badge" style={{ marginLeft: "0.5rem" }}>
                     {t("imapMail.unreadCount", { count: unreadCount })}
                   </span>
                 ) : null}
               </h2>
-              <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                {t("imapMail.selectAccount")}
-                <select value={selectedAccountId} onChange={(event) => setSelectedAccountId(event.target.value)}>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.label} ({account.username})
-                    </option>
-                  ))}
-                </select>
-              </label>
               {folders.length > 0 ? (
                 <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
                   {t("imapMail.selectFolder")}
@@ -1582,7 +1680,12 @@ export function ImapMailPage() {
                   </select>
                 </label>
               ) : null}
-              <button type="button" className="primary-button" onClick={() => setComposeMode("compose")}>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!selectedAccountId}
+                onClick={() => setComposeMode("compose")}
+              >
                 {t("imapMail.composeButton")}
               </button>
             </div>
@@ -1645,7 +1748,7 @@ export function ImapMailPage() {
           {mailError ? (
             <div className="row-actions" role="alert">
               <p className="error-text">{mailError}</p>
-              {accounts.find((entry) => entry.id === selectedAccountId) ? (
+              {isItMaster && accounts.find((entry) => entry.id === selectedAccountId) ? (
                 <button
                   type="button"
                   className="ghost-button"

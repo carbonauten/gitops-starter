@@ -1169,6 +1169,43 @@ a {
   background: linear-gradient(180deg, var(--bg-subtle) 0%, var(--surface) 48%);
 }
 
+.imap-mailbox-switcher {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.imap-mailbox-group-label {
+  margin: 0 0 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.imap-mailbox-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.imap-mailbox-chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.4rem 0.85rem;
+  cursor: pointer;
+}
+
+.imap-mailbox-chip.is-selected {
+  border-color: var(--accent, #1f6feb);
+  background: color-mix(in srgb, var(--accent, #1f6feb) 12%, var(--surface));
+  font-weight: 600;
+}
+
 .outlook-mail-header {
   display: flex;
   flex-wrap: wrap;
