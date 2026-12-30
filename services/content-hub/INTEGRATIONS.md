@@ -72,7 +72,7 @@ API (authentifizierter User mit verbundenem Outlook):
 - `GET /api/integrations/outlook/mail/message?id=…`
 - `POST /api/integrations/outlook/mail/save` `{ "message_id", "destination": "article"|"file"|"both" }`
 
-OAuth-Callback leitet nach `/mail?outlook=success|error`.
+OAuth-Callback leitet nach `/calendar?outlook=success|error`.
 
 **M365-Verwaltung (IT-Master):**
 1. Application-Berechtigungen wie oben setzen und **Admin Consent** erteilen

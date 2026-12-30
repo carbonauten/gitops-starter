@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..ai_service import ai_configured, draft_email_reply, summarize_article, translate_email_body
 from ..audit_service import log_audit
 from ..database import get_db
-from ..dependencies import require_imap_manager, require_it_master
+from ..dependencies import get_current_user, require_it_master
 from ..imap_access import user_can_use_mailbox
 from ..imap_config_service import (
     create_imap_account,
@@ -106,7 +106,7 @@ def _require_mailbox_access(db: Session, user: dict, account_id: str):
 @router.get("/accounts")
 def get_accounts(
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     return {"accounts": list_imap_accounts(db, user)}
 
@@ -197,7 +197,7 @@ def delete_account_route(
 def test_account_route(
     account_id: str,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     """Re-check a saved mailbox with its stored credentials. Lets the UI show
     a per-mailbox "connected / password wrong" status - the usual failure
@@ -228,7 +228,7 @@ def test_account_route(
 def get_folders_route(
     account_id: str,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     return {"folders": list_folders(creds=get_imap_credentials(db, account_id))}
@@ -245,7 +245,7 @@ def get_messages_route(
     date_to: str = "",
     unread_only: bool = False,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
@@ -275,7 +275,7 @@ def get_message_route(
     message_id: str,
     folder: str = "",
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
@@ -289,7 +289,7 @@ def get_attachment_route(
     attachment_index: int,
     folder: str = "",
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> Response:
     _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
@@ -313,7 +313,7 @@ def summarize_message_route(
     message_id: str,
     payload: ImapSummarizeRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     if not ai_configured():
@@ -337,7 +337,7 @@ def draft_reply_route(
     message_id: str,
     payload: ImapDraftReplyRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     if not ai_configured():
@@ -363,7 +363,7 @@ def translate_message_route(
     message_id: str,
     payload: ImapTranslateRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     if not ai_configured():
@@ -386,7 +386,7 @@ def send_message_route(
     account_id: str,
     payload: ImapSendRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     """Compose-new send, unrelated to any existing message. See
     reply_message_route below for replying to one with correct threading
@@ -412,7 +412,7 @@ def reply_message_route(
     message_id: str,
     payload: ImapReplyRequest,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)

@@ -91,13 +91,18 @@ function mailboxLocalPart(address: string): string {
   return address.trim().toLowerCase().split("@")[0] || "";
 }
 
+function canSeeInfoMailboxes(userEmail: string): boolean {
+  const local = mailboxLocalPart(userEmail);
+  return local === "christoph.hiemer" || local === "torsten.becker";
+}
+
 function mailboxKind(account: ImapAccount, userEmail: string): "own" | "info" | "other" {
-  if (account.kind === "own" || account.kind === "info" || account.kind === "other") {
-    return account.kind;
-  }
+  // Always classify from the signed-in address. Role preview still talks to
+  // the backend as the real IT-Master, so a server-side "kind" or an
+  // unfiltered account list must not decide what a previewed role can see.
   const local = mailboxLocalPart(account.username);
   if (local && local === mailboxLocalPart(userEmail)) return "own";
-  if (local === "info") return "info";
+  if (local === "info" && canSeeInfoMailboxes(userEmail)) return "info";
   return "other";
 }
 
@@ -239,10 +244,11 @@ export function ImapMailPage() {
         const stored = readStoredAccountId(email);
         const own = list.filter((entry) => mailboxKind(entry, email) === "own");
         const info = list.filter((entry) => mailboxKind(entry, email) === "info");
-        const preferred = own.length > 0 ? own : info.length > 0 ? info : list;
-        const visible = [...own, ...info];
-        const storedVisible = (visible.length > 0 ? visible : list).some((entry) => entry.id === stored);
-        setSelectedAccountId(storedVisible ? stored : preferred[0].id);
+        const daily = [...own, ...info];
+        const storedVisible = daily.some((entry) => entry.id === stored);
+        if (daily.length > 0) {
+          setSelectedAccountId(storedVisible ? stored : daily[0].id);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -270,6 +276,13 @@ export function ImapMailPage() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isItMaster]);
+
+  useEffect(() => {
+    if (!isItMaster) {
+      setShowAllMailboxes(false);
+      setShowAccountPanel(false);
+    }
   }, [isItMaster]);
 
   useEffect(() => {
@@ -921,6 +934,9 @@ export function ImapMailPage() {
   const ownAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "own");
   const infoAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "info");
   const otherAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "other");
+  // Default inbox is own mailboxes, plus info@ only for Christoph and Torsten.
+  // Other mailboxes stay behind the explicit IT-Master control, including when
+  // the real session is IT-Master but the UI is previewing another role.
   const visibleAccounts =
     isItMaster && showAllMailboxes ? accounts : [...ownAccounts, ...infoAccounts];
   const visibleAccountIds = visibleAccounts.map((account) => account.id).join(",");
