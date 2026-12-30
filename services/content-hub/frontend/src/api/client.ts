@@ -3011,6 +3011,7 @@ export type ImapAccount = {
   smtp_use_ssl: boolean | null;
   created_by_name: string;
   created_at: string | null;
+  kind?: "own" | "info" | "other";
 };
 
 export type ImapMailPerson = {

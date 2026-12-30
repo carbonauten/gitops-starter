@@ -816,3 +816,119 @@ def test_test_saved_account_reports_login_failure(it_auth_client):
 def test_editor_cannot_test_saved_account(auth_client):
     response = auth_client.post("/api/imap-mail/accounts/does-not-matter/test")
     assert response.status_code == 403
+
+
+def _create_named_account(it_auth_client, username: str, label: str | None = None) -> dict:
+    with patch("app.imap_mail_service._connect", return_value=FakeImapConnection(uids=[], full_raw=b"")):
+        response = it_auth_client.post(
+            "/api/imap-mail/accounts",
+            json={
+                "label": label or username,
+                "host": "imap.strato.de",
+                "port": 993,
+                "use_ssl": True,
+                "username": username,
+                "password": "super-secret",
+                "folder": "INBOX",
+            },
+        )
+    assert response.status_code == 201, response.text
+    return response.json()["account"]
+
+
+def _create_imap_delegate(it_auth_client, email: str) -> None:
+    created = it_auth_client.post(
+        "/api/user/users",
+        json={
+            "email": email,
+            "name": email.split("@")[0],
+            "password": "password123",
+            "role": "editor",
+            "can_manage_imap": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+
+
+def test_mailbox_access_helpers():
+    from app.imap_access import mailbox_kind, user_can_manage_mailboxes, user_can_use_mailbox
+
+    torsten = {"role": "editor", "email": "torsten.becker@elphen.ag"}
+    christoph = {"role": "it_master", "email": "christoph.hiemer@carbonauten.com"}
+
+    assert mailbox_kind(torsten["email"], "torsten.becker@carbonauten.com") == "own"
+    assert mailbox_kind(torsten["email"], "info@elphen.ag") == "info"
+    assert mailbox_kind(torsten["email"], "noreply@elphen.ag") == "other"
+    assert user_can_use_mailbox(torsten, "torsten.becker@elphen.ag")
+    assert user_can_use_mailbox(torsten, "info@carbonauten.com")
+    assert not user_can_use_mailbox(torsten, "noreply@elphen.ag")
+    assert not user_can_use_mailbox(torsten, "christoph.hiemer@elphen.ag")
+    assert user_can_use_mailbox(christoph, "noreply@elphen.ag")
+    assert user_can_manage_mailboxes(christoph)
+    assert not user_can_manage_mailboxes(torsten)
+
+
+def test_imap_delegate_sees_own_and_info_mailboxes_only(it_auth_client):
+    info = _create_named_account(it_auth_client, "info@carbonauten.com", "Info")
+    own = _create_named_account(it_auth_client, "torsten.becker@elphen.ag", "Torsten")
+    other = _create_named_account(it_auth_client, "noreply@elphen.ag", "Noreply")
+    foreign = _create_named_account(it_auth_client, "christoph.hiemer@elphen.ag", "Christoph")
+
+    listing_it = it_auth_client.get("/api/imap-mail/accounts")
+    assert listing_it.status_code == 200
+    it_usernames = {entry["username"] for entry in listing_it.json()["accounts"]}
+    assert {"info@carbonauten.com", "torsten.becker@elphen.ag", "noreply@elphen.ag", "christoph.hiemer@elphen.ag"} <= it_usernames
+
+    _create_imap_delegate(it_auth_client, "torsten.becker@elphen.ag")
+    login = it_auth_client.post(
+        "/api/auth/login",
+        json={"email": "torsten.becker@elphen.ag", "password": "password123"},
+    )
+    assert login.status_code == 200
+
+    listing = it_auth_client.get("/api/imap-mail/accounts")
+    assert listing.status_code == 200
+    accounts = listing.json()["accounts"]
+    usernames = {entry["username"] for entry in accounts}
+    kinds = {entry["username"]: entry["kind"] for entry in accounts}
+    assert usernames == {"info@carbonauten.com", "torsten.becker@elphen.ag"}
+    assert kinds["info@carbonauten.com"] == "info"
+    assert kinds["torsten.becker@elphen.ag"] == "own"
+
+    denied_list = it_auth_client.get(f"/api/imap-mail/accounts/{other['id']}/messages")
+    assert denied_list.status_code == 403
+    denied_foreign = it_auth_client.get(f"/api/imap-mail/accounts/{foreign['id']}/messages")
+    assert denied_foreign.status_code == 403
+
+    create_denied = it_auth_client.post(
+        "/api/imap-mail/accounts",
+        json={
+            "label": "Nope",
+            "host": "imap.strato.de",
+            "username": "extra@elphen.ag",
+            "password": "x",
+        },
+    )
+    assert create_denied.status_code == 403
+    delete_denied = it_auth_client.delete(f"/api/imap-mail/accounts/{info['id']}")
+    assert delete_denied.status_code == 403
+
+    with patch("app.smtp_mail_service.smtplib.SMTP_SSL") as mock_smtp_ssl:
+        mock_client = mock_smtp_ssl.return_value
+        sent = it_auth_client.post(
+            f"/api/imap-mail/accounts/{info['id']}/send",
+            json={"to": ["someone@example.com"], "subject": "Hallo", "body_text": "Von Info"},
+        )
+        sent_own = it_auth_client.post(
+            f"/api/imap-mail/accounts/{own['id']}/send",
+            json={"to": ["someone@example.com"], "subject": "Hallo", "body_text": "Von Torsten"},
+        )
+        blocked = it_auth_client.post(
+            f"/api/imap-mail/accounts/{other['id']}/send",
+            json={"to": ["someone@example.com"], "subject": "Hallo", "body_text": "Nein"},
+        )
+    assert sent.status_code == 202
+    assert sent_own.status_code == 202
+    assert blocked.status_code == 403
+    assert mock_client.login.call_args_list[0].args[0] == "info@carbonauten.com"
+    assert mock_client.login.call_args_list[1].args[0] == "torsten.becker@elphen.ag"

@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from ..ai_service import ai_configured, draft_email_reply, summarize_article, translate_email_body
 from ..audit_service import log_audit
 from ..database import get_db
-from ..dependencies import require_imap_manager
+from ..dependencies import require_imap_manager, require_it_master
+from ..imap_access import user_can_use_mailbox
 from ..imap_config_service import (
     create_imap_account,
     delete_imap_account,
@@ -95,19 +96,26 @@ class ImapReplyRequest(BaseModel):
     folder: str = Field(default="", max_length=200)
 
 
+def _require_mailbox_access(db: Session, user: dict, account_id: str):
+    row = get_imap_account_row(db, account_id)
+    if not user_can_use_mailbox(user, row.username):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return row
+
+
 @router.get("/accounts")
 def get_accounts(
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
-    return {"accounts": list_imap_accounts(db)}
+    return {"accounts": list_imap_accounts(db, user)}
 
 
 @router.post("/accounts", status_code=201)
 def post_account(
     payload: ImapAccountCreate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_it_master),
 ) -> dict:
     # Fail fast with a clear, translated error (wrong host/port/password) instead
     # of only finding out once someone later opens the mailbox.
@@ -142,7 +150,7 @@ def put_account(
     account_id: str,
     payload: ImapAccountUpdate,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_it_master),
 ) -> dict:
     existing = get_imap_account_row(db, account_id)
     # Same fail-fast test as on create, using the new password if one was
@@ -178,7 +186,7 @@ def put_account(
 def delete_account_route(
     account_id: str,
     db: Session = Depends(get_db),
-    user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_it_master),
 ):
     delete_imap_account(db, account_id)
     log_audit(db, entity_type="imap_mail_account", entity_id=account_id, action="deleted", actor=user)
@@ -189,12 +197,13 @@ def delete_account_route(
 def test_account_route(
     account_id: str,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
     """Re-check a saved mailbox with its stored credentials. Lets the UI show
     a per-mailbox "connected / password wrong" status - the usual failure
     after someone changes the mailbox password in Strato webmail, which this
     platform has no way to notice on its own."""
+    _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
     try:
         test_connection(
@@ -219,8 +228,9 @@ def test_account_route(
 def get_folders_route(
     account_id: str,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     return {"folders": list_folders(creds=get_imap_credentials(db, account_id))}
 
 
@@ -235,8 +245,9 @@ def get_messages_route(
     date_to: str = "",
     unread_only: bool = False,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
     # "all" is a sentinel on the existing single `folder` string param
     # (rather than a second boolean param) - it already flows end-to-end as
@@ -264,8 +275,9 @@ def get_message_route(
     message_id: str,
     folder: str = "",
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
     return {"message": get_message(creds=creds, message_id=message_id, folder=folder or None)}
 
@@ -277,8 +289,9 @@ def get_attachment_route(
     attachment_index: int,
     folder: str = "",
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> Response:
+    _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
     content, filename, content_type = get_attachment(
         creds=creds,
@@ -300,8 +313,9 @@ def summarize_message_route(
     message_id: str,
     payload: ImapSummarizeRequest,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     if not ai_configured():
         raise HTTPException(status_code=503, detail="ai_not_configured")
     message = get_message(
@@ -323,8 +337,9 @@ def draft_reply_route(
     message_id: str,
     payload: ImapDraftReplyRequest,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     if not ai_configured():
         raise HTTPException(status_code=503, detail="ai_not_configured")
     message = get_message(
@@ -348,8 +363,9 @@ def translate_message_route(
     message_id: str,
     payload: ImapTranslateRequest,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_imap_manager),
+    user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     if not ai_configured():
         raise HTTPException(status_code=503, detail="ai_not_configured")
     message = get_message(
@@ -377,6 +393,7 @@ def send_message_route(
     headers - that's a separate endpoint rather than an optional
     source-message-id here, since the two have meaningfully different
     request shapes (subject/to are required here, derived there)."""
+    _require_mailbox_access(db, user, account_id)
     send_mail(
         creds=get_smtp_credentials(db, account_id),
         to=payload.to,
@@ -397,6 +414,7 @@ def reply_message_route(
     db: Session = Depends(get_db),
     user: dict = Depends(require_imap_manager),
 ) -> dict:
+    _require_mailbox_access(db, user, account_id)
     creds = get_imap_credentials(db, account_id)
     original = get_message(creds=creds, message_id=message_id, folder=payload.folder or None)
 

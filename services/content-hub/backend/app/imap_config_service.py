@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .database import ImapMailAccount
+from .imap_access import mailbox_kind, user_can_use_mailbox
 from .user_integration_store import decrypt_secret, encrypt_secret
 
 
@@ -49,8 +50,8 @@ def _derive_smtp_host(imap_host: str) -> str | None:
     return None
 
 
-def _account_summary(row: ImapMailAccount) -> dict[str, Any]:
-    return {
+def _account_summary(row: ImapMailAccount, user: dict[str, Any] | None = None) -> dict[str, Any]:
+    summary = {
         "id": row.id,
         "label": row.label,
         "host": row.host,
@@ -64,11 +65,24 @@ def _account_summary(row: ImapMailAccount) -> dict[str, Any]:
         "created_by_name": row.created_by_name,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
+    if user is not None:
+        summary["kind"] = mailbox_kind(str(user.get("email") or ""), row.username)
+    return summary
 
 
-def list_imap_accounts(db: Session) -> list[dict[str, Any]]:
+def list_imap_accounts(
+    db: Session,
+    user: dict[str, Any] | None = None,
+    *,
+    include_all: bool = False,
+) -> list[dict[str, Any]]:
     rows = db.scalars(select(ImapMailAccount).order_by(ImapMailAccount.label)).all()
-    return [_account_summary(row) for row in rows]
+    visible = []
+    for row in rows:
+        if user is not None and not include_all and not user_can_use_mailbox(user, row.username):
+            continue
+        visible.append(_account_summary(row, user))
+    return visible
 
 
 def get_imap_account_row(db: Session, account_id: str) -> ImapMailAccount:

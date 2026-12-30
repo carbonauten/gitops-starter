@@ -28,7 +28,7 @@
     "users": "员工管理",
     "m365": "M365 管理",
     "mailServer": "邮件服务器（Mailcow）",
-    "imapMail": "邮箱（Strato）",
+    "imapMail": "邮件",
     "deviceManagement": "设备管理",
     "wordpress": "WordPress（Strato）",
     "openMenu": "打开菜单",
@@ -1548,8 +1548,8 @@
     "pluginDeactivate": "停用"
   },
   "imapMail": {
-    "title": "邮箱（Strato）",
-    "subtitle": "通过 IMAP 在平台内查看 Strato 上托管的邮箱——这是目前实际使用的邮件服务器。",
+    "title": "邮件",
+    "subtitle": "在这里查看并发送你自己的地址以及 Info 邮箱。",
     "newMailboxTitle": "手动创建新邮箱",
     "newMailboxHint": "Strato 没有提供相应接口——新邮箱需要在 Strato 客户登录后台创建（邮件 → 邮件管理 → 新建）。创建后，在下方使用其凭据连接。也可以使用下方的自动化功能。",
     "openStrato": "打开 Strato 登录 ↗",
@@ -1691,6 +1691,13 @@
     "createSectionHint": "仅当该地址在 Strato 尚不存在时需要",
     "mailErrorFix": "编辑登录信息",
     "inboxTitle": "收件箱",
+    "ownMailboxes": "我的地址",
+    "infoMailboxes": "Info 地址",
+    "otherMailboxes": "其他邮箱",
+    "showOtherMailboxes": "显示其他邮箱",
+    "hideOtherMailboxes": "隐藏其他邮箱",
+    "emptyForUser": "目前还没有为你连接个人或 Info 邮箱。请联系 IT。",
+    "composeFrom": "发件人",
     "statusLoginFailed": "登录被拒绝：用户名或密码错误。",
     "statusConnectFailed": "无法连接服务器。请检查 IMAP 主机和端口（Strato：imap.strato.de，993）。",
     "statusFolderMissing": "此邮箱中不存在所设置的文件夹（默认：INBOX）。"
