@@ -854,17 +854,22 @@ def test_mailbox_access_helpers():
     from app.imap_access import mailbox_kind, user_can_manage_mailboxes, user_can_use_mailbox
 
     torsten = {"role": "editor", "email": "torsten.becker@elphen.ag"}
-    christoph = {"role": "it_master", "email": "christoph.hiemer@carbonauten.com"}
+    christoph = {"role": "editor", "email": "christoph.hiemer@carbonauten.com"}
+    other = {"role": "editor", "email": "demo@example.com"}
+    it_master = {"role": "it_master", "email": "mike@elphen.ag"}
 
     assert mailbox_kind(torsten["email"], "torsten.becker@carbonauten.com") == "own"
     assert mailbox_kind(torsten["email"], "info@elphen.ag") == "info"
     assert mailbox_kind(torsten["email"], "noreply@elphen.ag") == "other"
     assert user_can_use_mailbox(torsten, "torsten.becker@elphen.ag")
     assert user_can_use_mailbox(torsten, "info@carbonauten.com")
+    assert user_can_use_mailbox(christoph, "info@elphen.ag")
     assert not user_can_use_mailbox(torsten, "noreply@elphen.ag")
     assert not user_can_use_mailbox(torsten, "christoph.hiemer@elphen.ag")
-    assert user_can_use_mailbox(christoph, "noreply@elphen.ag")
-    assert user_can_manage_mailboxes(christoph)
+    assert not user_can_use_mailbox(other, "info@carbonauten.com")
+    assert user_can_use_mailbox(it_master, "noreply@elphen.ag")
+    assert user_can_use_mailbox(it_master, "info@carbonauten.com")
+    assert user_can_manage_mailboxes(it_master)
     assert not user_can_manage_mailboxes(torsten)
 
 
@@ -932,3 +937,24 @@ def test_editor_sees_own_and_info_mailboxes_only(it_auth_client):
     assert blocked.status_code == 403
     assert mock_client.login.call_args_list[0].args[0] == "info@carbonauten.com"
     assert mock_client.login.call_args_list[1].args[0] == "torsten.becker@elphen.ag"
+
+
+def test_other_editor_does_not_see_info_mailboxes(it_auth_client):
+    info = _create_named_account(it_auth_client, "info@carbonauten.com", "Info")
+    own = _create_named_account(it_auth_client, "anna.schmidt@elphen.ag", "Anna")
+    _create_imap_user(it_auth_client, "anna.schmidt@elphen.ag")
+
+    login = it_auth_client.post(
+        "/api/auth/login",
+        json={"email": "anna.schmidt@elphen.ag", "password": "password123"},
+    )
+    assert login.status_code == 200
+
+    listing = it_auth_client.get("/api/imap-mail/accounts")
+    assert listing.status_code == 200
+    usernames = {entry["username"] for entry in listing.json()["accounts"]}
+    assert usernames == {"anna.schmidt@elphen.ag"}
+
+    denied = it_auth_client.get(f"/api/imap-mail/accounts/{info['id']}/messages")
+    assert denied.status_code == 403
+    assert own["username"] == "anna.schmidt@elphen.ag"

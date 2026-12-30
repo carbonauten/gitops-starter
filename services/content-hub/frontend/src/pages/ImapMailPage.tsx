@@ -91,13 +91,18 @@ function mailboxLocalPart(address: string): string {
   return address.trim().toLowerCase().split("@")[0] || "";
 }
 
+function canSeeInfoMailboxes(userEmail: string): boolean {
+  const local = mailboxLocalPart(userEmail);
+  return local === "christoph.hiemer" || local === "torsten.becker";
+}
+
 function mailboxKind(account: ImapAccount, userEmail: string): "own" | "info" | "other" {
   // Always classify from the signed-in address. Role preview still talks to
   // the backend as the real IT-Master, so a server-side "kind" or an
   // unfiltered account list must not decide what a previewed role can see.
   const local = mailboxLocalPart(account.username);
   if (local && local === mailboxLocalPart(userEmail)) return "own";
-  if (local === "info") return "info";
+  if (local === "info" && canSeeInfoMailboxes(userEmail)) return "info";
   return "other";
 }
 
@@ -929,9 +934,9 @@ export function ImapMailPage() {
   const ownAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "own");
   const infoAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "info");
   const otherAccounts = accounts.filter((account) => mailboxKind(account, userEmail) === "other");
-  // Default inbox is always own + info. Other people's mailboxes stay behind
-  // the explicit IT-Master control, including when the real session is
-  // IT-Master but the UI is previewing another role.
+  // Default inbox is own mailboxes, plus info@ only for Christoph and Torsten.
+  // Other mailboxes stay behind the explicit IT-Master control, including when
+  // the real session is IT-Master but the UI is previewing another role.
   const visibleAccounts =
     isItMaster && showAllMailboxes ? accounts : [...ownAccounts, ...infoAccounts];
   const visibleAccountIds = visibleAccounts.map((account) => account.id).join(",");
