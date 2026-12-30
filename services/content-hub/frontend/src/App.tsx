@@ -102,6 +102,10 @@ function WordPressRoute({ children }: { children: React.ReactNode }) {
 
 function RetiredOutlookMailRedirect() {
   const location = useLocation();
+  const outlook = new URLSearchParams(location.search).get("outlook");
+  if (outlook) {
+    return <Navigate to={`/calendar${location.search}`} replace />;
+  }
   return <Navigate to={`/imap-mail${location.search}`} replace />;
 }
 
